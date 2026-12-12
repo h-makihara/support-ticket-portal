@@ -1,0 +1,17 @@
+min_version = "2026.11.14"
+
+[tools]
+python = "3.12.16"
+node = "24.23.0" # bundles npm 11.21.3
+uv = "0.13.13"
+
+[settings]
+minimum_release_age = "7d"
+
+[tasks.setup]
+description = "Install the locked development and test dependencies"
+run = ["uv sync --locked --group test", "npm --prefix frontend ci"]
+
+[tasks.test]
+description = "Run backend and frontend tests and build the frontend"
+run = ["uv run --locked --group test pytest --tb=short", "npm --prefix frontend test", "npm --prefix frontend run build"]

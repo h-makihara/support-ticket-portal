@@ -40,19 +40,12 @@ cp .env.example .env
 ## 開発と検証
 
 ```bash
-# Python 依存関係
-make deps
+# Python / Node.js / uv と、ロック済みの依存関係
+mise install
+mise run setup
 
-# バックエンドテスト
-make test
-
-# フロントエンドテスト
-cd frontend
-npm ci
-npm test
-
-# フロントエンド型チェックと本番ビルド
-npm run build
+# バックエンド・フロントエンドテストと本番ビルド
+mise run test
 
 # 観点別E2E（Docker Compose 一式の起動が必要）
 make e2e-focused
