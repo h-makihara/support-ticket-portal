@@ -4,7 +4,7 @@
 
 - Docker と Docker Compose v2
 - 初期化スクリプトを個別実行する場合は Python 3.12+
-- ローカル開発・テストを行う場合は uv 0.11.17+、Node.js 20.19+、npm 11.10+
+- ローカル開発・テストを行う場合は mise 2026.11.14 以降。Python、Node.js、uv はルートの `mise.toml` で固定し、npm は Node.js 同梱版を使用します。
 - 結合テストを行う場合は runn
 
 ## Docker Compose で起動
@@ -46,29 +46,42 @@ Alloyの外部OTLP/HTTP転送先は `.env` の `EXTERNAL_OTLP_ENDPOINT` で指�
 ## ローカル開発
 
 ```bash
-uv sync
-uv run uvicorn backend.app:app --reload --host 0.0.0.0 --port 8000
+mise install
+mise run setup
+mise exec -- uv run --locked uvicorn backend.app:app --reload --host 0.0.0.0 --port 8000
 ```
 
 Frontend:
 
 ```bash
-cd frontend
-npm ci
-npm run dev
+mise exec -- npm --prefix frontend run dev
 ```
 
 Vite の開発サーバーは `/api` を `http://localhost:8000` へプロキシします。
 
+### ツール・依存関係の更新
+
+新しいバージョンを選ぶ際は、公開から7日以上経過した安定版を使います。
+mise は `minimum_release_age = "7d"`、uv は `exclude-newer = "7 days"`、
+npm は `frontend/.npmrc` の `min-release-age=7` を使います。
+mise の完全固定バージョンは設定による待機期間の対象外なので、固定値を変えるときは公式公開日を確認し、
+Dockerfile と `frontend/package.json` の対応するバージョンも揃えます。
+
+```bash
+mise exec -- uv lock --upgrade
+mise exec -- npm --prefix frontend update --package-lock-only --ignore-scripts
+mise run setup
+mise run test
+```
+
+ロックファイルの変更をレビューし、導入時はロック済み依存関係を再現します。
+この待機期間は Redmine などのコンテナタグや Helm チャートには適用されません。
+
 ## テスト
 
 ```bash
-# バックエンド単体・APIテスト（カバレッジ付き）
-uv run --group test pytest
-
-# Frontend の型チェックと本番ビルド
-cd frontend
-npm run build
+# バックエンド単体・APIテスト、フロントエンドテストと本番ビルド
+mise run test
 ```
 
 ブラウザーE2Eを初めて実行する場合は、ブラウザーをインストールします。
