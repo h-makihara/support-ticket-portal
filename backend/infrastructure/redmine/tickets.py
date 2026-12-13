@@ -1,15 +1,15 @@
 """Translate ticket operations into Redmine Issues API calls."""
 
 import logging
+from functools import partial
 from typing import Any
 
 import httpx
 from opentelemetry import trace
 
 from backend.application.errors import IntegrationError, PortalError
-from backend.application.presenters.ticket import ticket_to_output
 from backend.application.schemas import PriorityOptionOutput
-from backend.application.tickets import TicketChange, TicketState
+from backend.application.tickets import TicketCandidate, TicketChange, TicketDetail, TicketState
 from backend.domain.models.ticket import TRACKER_KEYS_BY_NAME, Ticket, TrackerKey
 from backend.infrastructure.redmine.audit import (
     _journals_to_audit, _journals_to_notes, _latest_support_responder,
@@ -43,7 +43,7 @@ class RedmineTickets:
             for p in await _issue_priorities(self.client)
         ]
 
-    async def list_tickets(self, status_id: int | None, *, active_only: bool) -> list[Ticket]:
+    async def list_tickets(self, status_id: int | None, *, active_only: bool) -> list[TicketCandidate]:
         tickets = []
         offset = 0
         while True:
@@ -60,7 +60,12 @@ class RedmineTickets:
                 if not isinstance(tracker, dict) or tracker.get("name") not in TRACKER_KEYS_BY_NAME:
                     logger.warning("Skipping unsupported tracker on issue %s", issue.get("id"))
                     continue
-                tickets.append(issue_to_ticket(issue, CUSTOM_FIELD_DEFINITIONS))
+                tickets.append(TicketCandidate(
+                    status_id=optional_id(issue.get("status")),
+                    author_id=optional_id(issue.get("author")),
+                    assignee_id=optional_id(issue.get("assigned_to")),
+                    materialize=partial(issue_to_ticket, issue, CUSTOM_FIELD_DEFINITIONS),
+                ))
             offset += len(issues)
             if not issues or offset >= int(body.get("total_count", offset)):
                 return tickets
@@ -80,9 +85,9 @@ class RedmineTickets:
             raise IntegrationError() from exc
 
     async def detail(
-        self, ticket_id: int, *, include_support_only: bool,
+        self, ticket_id: int, *,
         user_names: dict[int, str], status_names: dict[int, str],
-    ) -> dict:
+    ) -> TicketDetail:
         issue = await self._issue(ticket_id, history=True)
         ticket = issue_to_ticket(issue, CUSTOM_FIELD_DEFINITIONS)
         if ticket.assignee:
@@ -92,13 +97,14 @@ class RedmineTickets:
         except (PortalError, httpx.HTTPError, ValueError):
             priorities = {ticket.priority: ticket.priority_name}
         fields = _custom_field_audit_metadata(
-            await _custom_field_ids(self.connection), include_support_only
+            await _custom_field_ids(self.connection), include_support_only=True
         )
         journals = issue.get("journals", [])
-        data = ticket_to_output(ticket, include_support_only=include_support_only)
-        data["audit_log"] = _journals_to_audit(journals, user_names, status_names, fields, priorities)
-        data["notes"] = _journals_to_notes(journals)
-        return data
+        return TicketDetail(
+            ticket=ticket,
+            audit_log=_journals_to_audit(journals, user_names, status_names, fields, priorities),
+            notes=_journals_to_notes(journals),
+        )
 
     async def create(
         self, tracker: TrackerKey, subject: str, description: str,
@@ -120,7 +126,9 @@ class RedmineTickets:
 
     async def state(self, ticket_id: int) -> TicketState:
         issue = await self._issue(ticket_id)
+        assignee = issue.get("assigned_to")
         return TicketState(
+            has_unidentified_assignee=bool(assignee and assignee.get("id") is None),
             tracker=TRACKER_KEYS_BY_NAME.get((issue.get("tracker") or {}).get("name")),
             author_id=optional_id(issue.get("author")),
             status_id=optional_id(issue.get("status")),

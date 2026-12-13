@@ -49,12 +49,13 @@ class RedmineStatuses:
         names, keys = {}, {}
         for status in statuses:
             sid = int(status["id"])
-            name = status.get("name", "")
+            name = status["name"]
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("Missing status name")
             normalized = name.strip().casefold()
             slug = status.get("slug", "").strip().casefold()
             names[sid] = name
-            if normalized:
-                keys[normalized] = sid
+            keys[normalized] = sid
             for key, aliases in _ENGLISH_KEY_MATCHERS.items():
                 if slug == key or slug in aliases or normalized in aliases:
                     keys[key] = sid

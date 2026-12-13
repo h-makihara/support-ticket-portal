@@ -1,5 +1,6 @@
 """Provider-neutral ticket operations and values."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -21,6 +22,7 @@ class TicketState:
     tracker: TrackerKey | None = None
     author_id: int | None = None
     assignee_id: int | None = None
+    has_unidentified_assignee: bool = False
     status_id: int | None = None
     priority_id: int | None = None
 
@@ -35,16 +37,35 @@ class TicketChange:
     fields: dict[str, Any] | None = None
 
 
+@dataclass(frozen=True)
+class TicketCandidate:
+    """Only decode the full ticket after visibility filtering and pagination."""
+
+    status_id: int | None
+    author_id: int | None
+    assignee_id: int | None
+    materialize: Callable[[], Ticket]
+
+
+@dataclass(frozen=True)
+class TicketDetail:
+    """Adapters must normalize audit field identifiers to portal field keys."""
+
+    ticket: Ticket
+    notes: list[dict]
+    audit_log: list[dict]
+
+
 class TicketRepository(Protocol):
     """Scoped to one authenticated user. Do not share credentials between requests."""
 
     async def priorities(self) -> list[PriorityOptionOutput]: ...
-    async def list_tickets(self, status_id: int | None, *, active_only: bool) -> list[Ticket]: ...
+    async def list_tickets(self, status_id: int | None, *, active_only: bool) -> list[TicketCandidate]: ...
     async def latest_responder(self, ticket_id: int, support_ids: set[int]) -> dict | None: ...
     async def detail(
-        self, ticket_id: int, *, include_support_only: bool,
+        self, ticket_id: int, *,
         user_names: dict[int, str], status_names: dict[int, str],
-    ) -> dict: ...
+    ) -> TicketDetail: ...
     async def create(
         self, tracker: TrackerKey, subject: str, description: str,
         priority: int | None, fields: dict[str, Any],

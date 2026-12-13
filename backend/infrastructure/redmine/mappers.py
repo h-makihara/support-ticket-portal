@@ -48,7 +48,6 @@ def issue_to_ticket(issue: dict[str, Any], definitions: dict[str, dict[str, Any]
         assignee=Assignee(id=int(assigned["id"]), name=assigned.get("name", "")) if assigned else None,
         created_on=issue.get("created_on", ""), updated_on=issue.get("updated_on", ""),
         custom_fields=TicketCustomFields(**fields),
-        author_id=optional_id(issue.get("author")),
     )
 
 

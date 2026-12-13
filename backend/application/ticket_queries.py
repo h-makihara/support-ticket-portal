@@ -6,12 +6,12 @@ from dataclasses import dataclass
 from backend.application.errors import IntegrationError, PortalError
 from backend.application.identity import required_roles
 from backend.application.ports import MemberDirectory
-from backend.application.presenters.ticket import ticket_to_output
+from backend.application.presenters.ticket import detail_to_output, ticket_to_output
 from backend.application.tickets import StatusCatalog, TicketRepository
 from backend.domain.models.session import SessionData
 from backend.domain.services.ticket_policy import ROLE_SALES, ROLE_SUPPORT
 
-QUEUE_STATUSES = {"対応待ち", "対応中", "クローズ待ち", "New", "In Progress", "Rejected"}
+QUEUE_STATUSES = ("open", "in_progress", "pending_close")
 
 
 @dataclass
@@ -37,21 +37,22 @@ class TicketQueries:
                 support_ids = await self.members.support_ids()
             except IntegrationError:
                 support_ids = {user_id}
+            queue_ids = {self.statuses.resolve(key) for key in QUEUE_STATUSES} - {None}
             tickets = [
                 ticket for ticket in tickets
-                if ticket.status in QUEUE_STATUSES
-                and (ticket.assignee is None or ticket.assignee.id in support_ids)
+                if ticket.status_id in queue_ids
+                and (ticket.assignee_id is None or ticket.assignee_id in support_ids)
             ]
         elif not support:
             tickets = [
                 ticket for ticket in tickets
                 if ticket.author_id == user_id
-                or (ticket.assignee is not None and ticket.assignee.id == user_id)
+                or ticket.assignee_id == user_id
             ]
 
         limit = max(1, min(limit, 1000))
         offset = max(0, offset)
-        page = tickets[offset : offset + limit]
+        page = [item.materialize() for item in tickets[offset : offset + limit]]
         result = [ticket_to_output(t, include_support_only=support) for t in page]
         if responder:
             responders = await asyncio.gather(*(
@@ -82,7 +83,7 @@ class TicketQueries:
         except IntegrationError:
             names = {}
         names[self.session.redmine_user_id] = self.session.name
-        return await self.tickets.detail(
-            ticket_id, include_support_only=ROLE_SUPPORT in roles,
-            user_names=names, status_names=self.statuses.names,
+        detail = await self.tickets.detail(
+            ticket_id, user_names=names, status_names=self.statuses.names,
         )
+        return detail_to_output(detail, include_support_only=ROLE_SUPPORT in roles)

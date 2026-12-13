@@ -126,7 +126,7 @@ class TicketCommands:
         current = await self.tickets.state(ticket_id)
         if current.status_id != status_id:
             raise PortalError(409, "このステータスへの変更は現在のワークフローでは許可されていません")
-        if unassign and current.assignee_id is not None:
+        if unassign and (current.assignee_id is not None or current.has_unidentified_assignee):
             raise PortalError(409, "担当者の解除を反映できませんでした")
 
     async def set_priority(self, ticket_id: int, priority_id: int) -> None:

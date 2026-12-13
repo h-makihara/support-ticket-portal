@@ -97,7 +97,7 @@ def _journals_to_audit(
         if detail.get("property") != "cf":
             return None
         try:
-            return custom_fields.get(int(detail.get("name", "")))
+            return custom_fields.get(int(detail.get("name") or detail.get("prop_key", "")))
         except (TypeError, ValueError):
             return None
 

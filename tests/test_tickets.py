@@ -973,3 +973,40 @@ class TestUpdatePriority:
         response = client.patch("/tickets/100/priority", json={"priority_id": 999})
 
         assert response.status_code == 400
+
+
+def test_invalid_optional_field_on_later_page_does_not_break_current_page(client):
+    from tests.conftest import MOCK_TICKET_LIST
+
+    first, other = MOCK_TICKET_LIST["issues"]
+    other = {**other, "custom_fields": [{"name": "予定会議時間", "value": "invalid"}]}
+    respx.get("http://test-redmine:3000/issues.json").mock(
+        return_value=httpx.Response(200, json={"issues": [first, other]})
+    )
+    response = client.get("/tickets?limit=1")
+    assert response.status_code == 200
+    assert response.json()["pagination"]["total_count"] == 2
+
+
+def test_reopening_rejects_incomplete_assignee(client):
+    respx.get(url__regex=r"http://test-redmine:3000/issues/\d+\.json").mock(
+        return_value=httpx.Response(200, json={
+            "issue": {"status": {"id": 1}, "assigned_to": {"name": "Unknown"}}
+        })
+    )
+    response = client.patch("/tickets/100/status", json={"status_id": 1})
+    assert response.status_code == 409
+
+
+def test_sales_cannot_see_legacy_support_audit(client):
+    from tests.conftest import MOCK_TICKET_DETAIL
+
+    store = app.dependency_overrides[get_session_store]()
+    store.sessions["test-session"] = replace(store.sessions["test-session"], redmine_user_id=8)
+    issue = {**MOCK_TICKET_DETAIL["issue"], "journals": [
+        {"details": [{"property": "cf", "prop_key": "13", "old_value": "0", "new_value": "1"}]}
+    ]}
+    respx.get(url__regex=r"http://test-redmine:3000/issues/\d+\.json").mock(
+        return_value=httpx.Response(200, json={"issue": issue})
+    )
+    assert client.get("/tickets/100").json()["audit_log"] == []

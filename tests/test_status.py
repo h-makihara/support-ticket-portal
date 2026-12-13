@@ -65,3 +65,14 @@ async def test_empty_status_response_uses_default_fallback():
         await statuses.load()
     assert route.call_count == 3
     assert statuses.resolve("in_progress") == 2
+
+
+def test_incomplete_refresh_keeps_workflow_keys(client):
+    respx.get(f"{REDMINE_BASE_URL}/issue_statuses.json").mock(
+        return_value=httpx.Response(200, json={
+            "issue_statuses": [{"id": 1}, {"id": 2, "name": "対応中"}],
+        })
+    )
+    assert client.get("/status/options").status_code == 200
+    assert app.state.statuses.resolve("open") == 1
+    assert app.state.statuses.resolve("answered") == 3
