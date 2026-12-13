@@ -61,7 +61,9 @@ class RedmineTickets:
                 if not isinstance(tracker, dict) or tracker.get("name") not in TRACKER_KEYS_BY_NAME:
                     logger.warning("Skipping unsupported tracker on issue %s", issue.get("id"))
                     continue
-                status = issue.get("status") or {}
+                status = issue.get("status")
+                if not isinstance(status, dict):
+                    status = {}
                 assignee = issue.get("assigned_to")
                 assignee_id = optional_id(assignee)
                 tickets.append(TicketCandidate(
