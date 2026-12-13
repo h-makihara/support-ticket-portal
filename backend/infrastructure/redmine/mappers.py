@@ -49,3 +49,17 @@ def issue_to_ticket(issue: dict[str, Any], definitions: dict[str, dict[str, Any]
         created_on=issue.get("created_on", ""), updated_on=issue.get("updated_on", ""),
         custom_fields=TicketCustomFields(**fields),
     )
+
+
+def optional_id(value: dict | None) -> int | None:
+    if not isinstance(value, dict):
+        return None
+    raw = value.get("id")
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str) and raw.isdecimal():
+        try:
+            return int(raw)
+        except ValueError:
+            return None
+    return None

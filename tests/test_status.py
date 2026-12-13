@@ -4,14 +4,8 @@ import httpx
 import pytest
 import respx
 from fastapi.testclient import TestClient
-from backend.app import (
-    REDMINE_BASE_URL,
-    _fetch_statuses,
-    _resolve_status_id,
-    _status_by_id,
-    _status_by_key,
-    _status_by_name,
-)
+from backend.app import REDMINE_BASE_URL, app, connection
+from backend.infrastructure.redmine.statuses import RedmineStatuses
 
 
 class TestStatusOptions:
@@ -41,48 +35,44 @@ class TestStatusResolution:
     def test_resolve_open_status(self, client: TestClient):
         """正常系: open キーが 対応待ち(ID=1) に解決される"""
         # Status cache should be populated by startup event.
-        result = _resolve_status_id("open")
+        result = app.state.statuses.resolve("open")
         assert result == 1
 
     def test_resolve_in_progress_status(self, client: TestClient):
         """正常系: in_progress キーが In Progress(ID=2) に解決される"""
-        result = _resolve_status_id("in_progress")
+        result = app.state.statuses.resolve("in_progress")
         assert result == 2
 
     def test_resolve_closed_status(self, client: TestClient):
         """正常系: closed キーが クローズ(ID=5) に解決される"""
-        result = _resolve_status_id("closed")
+        result = app.state.statuses.resolve("closed")
         assert result == 5
 
     def test_resolve_unknown_status_returns_none(self, client: TestClient):
         """正常系: 未知のキーは None を返す"""
-        result = _resolve_status_id("unknown_key_12345")
+        result = app.state.statuses.resolve("unknown_key_12345")
         assert result is None
 
 
 @pytest.mark.asyncio
 async def test_empty_status_response_uses_default_fallback():
     """起動中の空レスポンスでも必須ステータスを解決できる。"""
-    saved = (
-        _status_by_key.copy(),
-        _status_by_id.copy(),
-        _status_by_name.copy(),
+    statuses = RedmineStatuses(connection)
+    with respx.mock:
+        route = respx.get(f"{REDMINE_BASE_URL}/issue_statuses.json").mock(
+            return_value=httpx.Response(200, json={"issue_statuses": []})
+        )
+        await statuses.load()
+    assert route.call_count == 3
+    assert statuses.resolve("in_progress") == 2
+
+
+def test_incomplete_refresh_keeps_workflow_keys(client):
+    respx.get(f"{REDMINE_BASE_URL}/issue_statuses.json").mock(
+        return_value=httpx.Response(200, json={
+            "issue_statuses": [{"id": 1}, {"id": 2, "name": "対応中"}],
+        })
     )
-    try:
-        _status_by_key.clear()
-        _status_by_id.clear()
-        _status_by_name.clear()
-
-        with respx.mock:
-            respx.get(f"{REDMINE_BASE_URL}/issue_statuses.json").mock(
-                return_value=httpx.Response(200, json={"issue_statuses": []})
-            )
-            await _fetch_statuses()
-
-        assert _resolve_status_id("in_progress") == 2
-    finally:
-        for cache, previous in zip(
-            (_status_by_key, _status_by_id, _status_by_name), saved
-        ):
-            cache.clear()
-            cache.update(previous)
+    assert client.get("/status/options").status_code == 200
+    assert app.state.statuses.resolve("open") == 1
+    assert app.state.statuses.resolve("answered") == 3

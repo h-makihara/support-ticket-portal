@@ -1,7 +1,9 @@
 from dataclasses import asdict
 from typing import Any
 
+from backend.application.tickets import TicketDetail
 from backend.domain.models.ticket import Ticket
+from backend.domain.services.ticket_policy import AUTHOR_REASSIGNMENT_FIELDS
 
 
 def ticket_to_output(ticket: Ticket, *, include_support_only: bool) -> dict[str, Any]:
@@ -31,4 +33,21 @@ def ticket_to_output(ticket: Ticket, *, include_support_only: bool) -> dict[str,
             result["report_delivered"] = fields.report_delivered
         elif ticket.tracker == "customer_visit":
             result["schedule_assigned"] = fields.schedule_assigned
+    return result
+
+
+def detail_to_output(detail: TicketDetail, *, include_support_only: bool) -> dict[str, Any]:
+    result = ticket_to_output(detail.ticket, include_support_only=include_support_only)
+    result["notes"] = detail.notes
+    visible = []
+    for entry in detail.audit_log:
+        changes = [
+            change for change in entry["changes"]
+            if include_support_only or change["field"] not in AUTHOR_REASSIGNMENT_FIELDS
+        ]
+        if changes:
+            visible.append({**entry, "changes": changes})
+        elif entry.get("comment"):
+            visible.append({**entry, "type": "comment", "changes": []})
+    result["audit_log"] = visible
     return result

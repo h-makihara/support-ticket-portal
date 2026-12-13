@@ -1,6 +1,6 @@
 """Unit tests for ticket CRUD endpoints."""
 
-import importlib
+import httpx
 import json
 from dataclasses import replace
 
@@ -9,8 +9,6 @@ import respx
 from fastapi.testclient import TestClient
 
 from backend.app import app, get_session_store
-
-app_module = importlib.import_module("backend.app")
 
 
 class TestCreateTicket:
@@ -74,7 +72,7 @@ class TestCreateTicket:
 
     def test_create_ticket_rejects_tracker_missing_from_redmine(self, client: TestClient):
         respx.get("http://test-redmine:3000/trackers.json").mock(
-            return_value=app_module.httpx.Response(
+            return_value=httpx.Response(
                 200, json={"trackers": [{"id": 3, "name": "問い合わせ"}]}
             )
         )
@@ -94,18 +92,18 @@ class TestCreateTicket:
     ):
         route = respx.get("http://test-redmine:3000/trackers.json")
         if failure == "transport":
-            route.mock(side_effect=app_module.httpx.ConnectError("tracker service unavailable"))
+            route.mock(side_effect=httpx.ConnectError("tracker service unavailable"))
         elif failure == "non_200":
-            route.mock(return_value=app_module.httpx.Response(502, text="bad gateway"))
+            route.mock(return_value=httpx.Response(502, text="bad gateway"))
         elif failure == "malformed_json":
             route.mock(
-                return_value=app_module.httpx.Response(
+                return_value=httpx.Response(
                     200, content=b"{", headers={"content-type": "application/json"}
                 )
             )
         else:
             route.mock(
-                return_value=app_module.httpx.Response(
+                return_value=httpx.Response(
                     200, json={"trackers": [{"id": 1.5, "name": "報告書"}]}
                 )
             )
@@ -368,10 +366,10 @@ class TestListTickets:
             },
         ]
 
-        def paginated_upstream(request: app_module.httpx.Request):
+        def paginated_upstream(request: httpx.Request):
             limit = min(int(request.url.params["limit"]), 100)
             offset = int(request.url.params["offset"])
-            return app_module.httpx.Response(
+            return httpx.Response(
                 200,
                 json={
                     "issues": upstream_issues[offset : offset + limit],
@@ -405,10 +403,10 @@ class TestListTickets:
             for index in range(101)
         ]
 
-        def paginated_upstream(request: app_module.httpx.Request):
+        def paginated_upstream(request: httpx.Request):
             limit = min(int(request.url.params["limit"]), 100)
             offset = int(request.url.params["offset"])
-            return app_module.httpx.Response(
+            return httpx.Response(
                 200,
                 json={
                     "issues": upstream_issues[offset : offset + limit],
@@ -884,10 +882,10 @@ class TestAnswerTicket:
     def test_answer_fails_when_answered_status_is_unavailable(
         self, client: TestClient, monkeypatch
     ):
-        original_resolver = app_module._resolve_status_id
+        original_resolver = app.state.statuses.resolve
         monkeypatch.setattr(
-            app_module,
-            "_resolve_status_id",
+            app.state.statuses,
+            "resolve",
             lambda key: None if key == "answered" else original_resolver(key),
         )
 
@@ -975,3 +973,94 @@ class TestUpdatePriority:
         response = client.patch("/tickets/100/priority", json={"priority_id": 999})
 
         assert response.status_code == 400
+
+
+def test_invalid_optional_field_on_later_page_does_not_break_current_page(client):
+    from tests.conftest import MOCK_TICKET_LIST
+
+    first, other = MOCK_TICKET_LIST["issues"]
+    other = {**other, "custom_fields": [{"name": "予定会議時間", "value": "invalid"}]}
+    respx.get("http://test-redmine:3000/issues.json").mock(
+        return_value=httpx.Response(200, json={"issues": [first, other]})
+    )
+    response = client.get("/tickets?limit=1")
+    assert response.status_code == 200
+    assert response.json()["pagination"]["total_count"] == 2
+
+
+def test_reopening_rejects_incomplete_assignee(client):
+    respx.get(url__regex=r"http://test-redmine:3000/issues/\d+\.json").mock(
+        return_value=httpx.Response(200, json={
+            "issue": {"status": {"id": 1}, "assigned_to": {"name": "Unknown"}}
+        })
+    )
+    response = client.patch("/tickets/100/status", json={"status_id": 1})
+    assert response.status_code == 409
+
+
+def test_sales_cannot_see_legacy_support_audit(client):
+    from tests.conftest import MOCK_TICKET_DETAIL
+
+    store = app.dependency_overrides[get_session_store]()
+    store.sessions["test-session"] = replace(store.sessions["test-session"], redmine_user_id=8)
+    issue = {**MOCK_TICKET_DETAIL["issue"], "journals": [
+        {"details": [{"property": "cf", "prop_key": "13", "old_value": "0", "new_value": "1"}]}
+    ]}
+    respx.get(url__regex=r"http://test-redmine:3000/issues/\d+\.json").mock(
+        return_value=httpx.Response(200, json={"issue": issue})
+    )
+    assert client.get("/tickets/100").json()["audit_log"] == []
+
+
+def test_queue_recognizes_known_status_when_catalog_ids_are_stale(client):
+    from tests.conftest import MOCK_TICKET_LIST
+
+    issue = {**MOCK_TICKET_LIST["issues"][0], "status": {"id": 22, "name": "対応中"}}
+    respx.get("http://test-redmine:3000/issues.json").mock(
+        return_value=httpx.Response(200, json={"issues": [issue]})
+    )
+    response = client.get("/tickets?view=responder")
+    assert [item["id"] for item in response.json()["tickets"]] == [100]
+
+
+def test_malformed_member_ids_do_not_break_other_tickets_or_enter_queue(client):
+    from tests.conftest import MOCK_TICKET_LIST
+
+    first, other = MOCK_TICKET_LIST["issues"]
+    other = {**other, "author": {"id": "unknown"}, "assigned_to": {"name": "Unknown"}}
+    respx.get("http://test-redmine:3000/issues.json").mock(
+        return_value=httpx.Response(200, json={"issues": [first, other]})
+    )
+    assert client.get("/tickets?limit=1").status_code == 200
+    queue = client.get("/tickets?view=responder")
+    assert [item["id"] for item in queue.json()["tickets"]] == [100]
+
+
+def test_queue_keeps_other_rows_when_one_responder_has_no_display_name(client):
+    def detail(request):
+        name = "Support" if request.url.path.endswith("/100.json") else None
+        return httpx.Response(200, json={
+            "issue": {"journals": [{"user": {"id": 7, "name": name}}]}
+        })
+
+    respx.get(url__regex=r"http://test-redmine:3000/issues/\d+\.json").mock(side_effect=detail)
+    response = client.get("/tickets?view=responder&limit=2")
+    assert response.status_code == 200
+    tickets = response.json()["tickets"]
+    assert [item["latest_support_responder"] for item in tickets] == [
+        {"id": 7, "name": "Support"}, {"id": 7, "name": ""},
+    ]
+
+
+def test_invalid_status_shape_on_hidden_ticket_leaves_sales_page_available(client):
+    from tests.conftest import MOCK_TICKET_LIST
+
+    store = app.dependency_overrides[get_session_store]()
+    store.sessions["test-session"] = replace(store.sessions["test-session"], redmine_user_id=8)
+    first, other = MOCK_TICKET_LIST["issues"]
+    respx.get("http://test-redmine:3000/issues.json").mock(
+        return_value=httpx.Response(200, json={"issues": [first, {**other, "status": "New"}]})
+    )
+    result = client.get("/tickets?limit=1")
+    assert [ticket["id"] for ticket in result.json()["tickets"]] == [100]
+    assert result.json()["pagination"]["total_count"] == 1
