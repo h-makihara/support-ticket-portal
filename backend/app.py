@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 import httpx
-from fastapi import Cookie, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from opentelemetry import trace
@@ -27,10 +27,14 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 
-from backend.auth import SessionData, SessionStore, authenticate_with_redmine
+from backend.auth import SessionData, SessionStore
+from backend.application.errors import IntegrationError, PortalError
+from backend.application.identity import require_support, required_roles
+from backend.infrastructure.redmine.client import Redmine
+from backend.infrastructure.redmine.identity import RedmineAuthenticator, RedmineMembers
+from backend.presentation.api.auth import get_members, get_session_store, require_session, router as auth_router
 from backend.application.schemas import (
     AddCommentInput,
-    AuthSessionOutput,
     CreateTicketInput,
     DetailOutput,
     FaqListOutput,
@@ -46,7 +50,7 @@ from backend.application.schemas import (
     UpdatePriorityInput,
     UpdateStatusInput,
 )
-from backend.application.ports import SessionRepository
+from backend.application.ports import MemberDirectory
 from backend.application.presenters.ticket import ticket_to_output
 from backend.domain.models.ticket import TRACKER_NAMES, TrackerKey
 from backend.domain.services.ticket_policy import (
@@ -78,7 +82,7 @@ class _ExcludeOpenTelemetryInternalLogs(logging.Filter):
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(application: FastAPI):
     await _fetch_statuses()
     logger.info(
         "Backend started for Redmine project %s with %d status mappings",
@@ -86,7 +90,7 @@ async def lifespan(_: FastAPI):
         len(_status_by_key),
     )
     yield
-    await session_store.close()
+    await application.state.sessions.close()
     if logger_provider is not None:
         logger_provider.shutdown()
     if tracer_provider is not None:
@@ -172,9 +176,6 @@ REDMINE_BASE_URL = os.getenv("REDMINE_BASE_URL", "http://redmine:3000")
 REDMINE_API_KEY = os.getenv("REDMINE_API_KEY", "")
 REDMINE_PROJECT_ID = os.getenv("REDMINE_PROJECT_ID", "")
 REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
-SESSION_COOKIE_NAME = os.getenv("SESSION_COOKIE_NAME", "session_id")
-SESSION_COOKIE_SECURE = os.getenv("SESSION_COOKIE_SECURE", "true").lower() in ("1", "true", "yes")
-SESSION_MAX_AGE_SECONDS = 21_600
 
 if not REDMINE_API_KEY:
     raise RuntimeError("REDMINE_API_KEY must be set")
@@ -182,7 +183,18 @@ if not REDMINE_PROJECT_ID:
     raise RuntimeError("REDMINE_PROJECT_ID must be set")
 
 HEADERS = {"X-Redmine-API-Key": REDMINE_API_KEY, "Content-Type": "application/json"}
-session_store = SessionStore(REDIS_URL)
+connection = Redmine(REDMINE_BASE_URL, REDMINE_PROJECT_ID, REDMINE_API_KEY)
+app.state.sessions = SessionStore(REDIS_URL)
+app.state.authenticator = RedmineAuthenticator(REDMINE_BASE_URL)
+app.state.members = RedmineMembers(connection)
+app.include_router(auth_router)
+
+
+@app.exception_handler(PortalError)
+async def portal_error_handler(request: Request, exc: PortalError):
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+
 
 # ── Status cache ────────────────────────────────────────────────────
 # Populated at startup by querying Redmine's /issue_statuses.json.
@@ -192,11 +204,6 @@ session_store = SessionStore(REDIS_URL)
 _status_by_name: Dict[str, int] = {}
 _status_by_id: Dict[int, str] = {}
 _status_by_key: Dict[str, int] = {}
-
-_ROLE_BY_REDMINE_NAME = {
-    "営業担当者": ROLE_SALES,
-    "サポート担当者": ROLE_SUPPORT,
-}
 
 CUSTOM_FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
     "customer_id": {"name": "顧客ID", "label": "顧客ID", "boolean": False, "support_only": False},
@@ -300,22 +307,6 @@ async def _fetch_statuses() -> None:
 def _client(api_key: str) -> httpx.AsyncClient:
     headers = {"X-Redmine-API-Key": api_key, "Content-Type": "application/json"}
     return httpx.AsyncClient(base_url=REDMINE_BASE_URL, headers=headers, timeout=10.0)
-
-
-def get_session_store() -> SessionRepository:
-    return session_store
-
-
-async def require_session(
-    session_id: Optional[str] = Cookie(default=None, alias=SESSION_COOKIE_NAME),
-    store: SessionRepository = Depends(get_session_store),
-) -> SessionData:
-    if not session_id:
-        raise HTTPException(status_code=401, detail="Authentication required")
-    session = await store.get(session_id)
-    if session is None:
-        raise HTTPException(status_code=401, detail="Authentication required")
-    return session
 
 
 # ── Helpers ─────────────────────────────────────────────────────────
@@ -576,164 +567,24 @@ def _resolve_status_id(status_key: str) -> Optional[int]:
     return None
 
 
-async def _support_user_ids() -> set[int]:
-    """Return project members who have the support role."""
-    support_ids: set[int] = set()
-    offset = 0
-    limit = 100
-
-    async with httpx.AsyncClient(
-        base_url=REDMINE_BASE_URL, headers=HEADERS, timeout=10.0
-    ) as client:
-        while True:
-            response = await client.get(
-                f"/projects/{REDMINE_PROJECT_ID}/memberships.json",
-                params={"limit": limit, "offset": offset},
-            )
-            if response.status_code != 200:
-                raise RuntimeError(
-                    f"GET project memberships failed: {response.status_code}"
-                )
-
-            body = response.json()
-            memberships = body.get("memberships", [])
-            for membership in memberships:
-                user = membership.get("user")
-                roles = membership.get("roles", [])
-                if user and any(
-                    _ROLE_BY_REDMINE_NAME.get(role.get("name")) == ROLE_SUPPORT
-                    for role in roles
-                ):
-                    support_ids.add(int(user["id"]))
-
-            total_count = int(body.get("total_count", len(memberships)))
-            offset += len(memberships)
-            if not memberships or offset >= total_count:
-                break
-
-    return support_ids
-
-
-async def _user_roles(user_id: int) -> set[str]:
-    """Return canonical portal roles for a Redmine project member."""
-    offset = 0
-    limit = 100
-    async with httpx.AsyncClient(
-        base_url=REDMINE_BASE_URL, headers=HEADERS, timeout=10.0
-    ) as client:
-        while True:
-            response = await client.get(
-                f"/projects/{REDMINE_PROJECT_ID}/memberships.json",
-                params={"limit": limit, "offset": offset},
-            )
-            if response.status_code != 200:
-                raise RuntimeError(
-                    f"GET project memberships failed: {response.status_code}"
-                )
-            body = response.json()
-            memberships = body.get("memberships", [])
-            for membership in memberships:
-                user = membership.get("user")
-                if user and int(user["id"]) == user_id:
-                    return {
-                        portal_role
-                        for role in membership.get("roles", [])
-                        if (
-                            portal_role := _ROLE_BY_REDMINE_NAME.get(
-                                role.get("name", "")
-                            )
-                        )
-                    }
-            offset += len(memberships)
-            if not memberships or offset >= int(
-                body.get("total_count", len(memberships))
-            ):
-                break
-    return set()
-
-
-async def _session_user(session: SessionData) -> Dict[str, Any]:
-    """Build the public session user payload without exposing credentials."""
-    if session.is_admin:
-        roles = {ROLE_ADMIN}
-    else:
-        try:
-            roles = await _user_roles(session.redmine_user_id)
-        except (httpx.HTTPError, RuntimeError, ValueError, KeyError):
-            roles = set()
-    return {
-        "id": session.redmine_user_id,
-        "username": session.username,
-        "name": session.name,
-        "roles": sorted(roles),
-    }
-
-
-async def _required_user_roles(user_id: int) -> set[str]:
-    """Load portal roles or fail closed when Redmine cannot verify them."""
-    try:
-        return await _user_roles(user_id)
-    except (httpx.HTTPError, RuntimeError, ValueError, KeyError):
-        raise HTTPException(
-            status_code=503,
-            detail="ユーザーのロールを確認できませんでした",
-        ) from None
-
-
-async def _faq_roles(session: SessionData) -> set[str]:
+async def _faq_roles(session: SessionData, members: MemberDirectory) -> set[str]:
     if session.is_admin:
         return {ROLE_ADMIN}
-    return await _required_user_roles(session.redmine_user_id)
+    return await required_roles(members, session.redmine_user_id)
 
 
-async def _require_faq_read(session: SessionData) -> set[str]:
-    roles = await _faq_roles(session)
+async def _require_faq_read(session: SessionData, members: MemberDirectory) -> set[str]:
+    roles = await _faq_roles(session, members)
     if not roles.intersection({ROLE_SALES, ROLE_SUPPORT, ROLE_ADMIN}):
         raise HTTPException(status_code=403, detail="FAQの閲覧権限がありません")
     return roles
 
 
-async def _require_faq_write(session: SessionData) -> set[str]:
-    roles = await _faq_roles(session)
+async def _require_faq_write(session: SessionData, members: MemberDirectory) -> set[str]:
+    roles = await _faq_roles(session, members)
     if not roles.intersection({ROLE_SUPPORT, ROLE_ADMIN}):
         raise HTTPException(status_code=403, detail="FAQの編集権限がありません")
     return roles
-
-
-async def _require_support_role(user_id: int) -> None:
-    """Require the support role for responder-only operations."""
-    if ROLE_SUPPORT not in await _required_user_roles(user_id):
-        raise HTTPException(status_code=403, detail="サポートロールが必要です")
-
-
-async def _project_user_names() -> Dict[int, str]:
-    """Return a user ID to display name map for the current project."""
-    names: Dict[int, str] = {}
-    offset = 0
-    limit = 100
-
-    async with httpx.AsyncClient(
-        base_url=REDMINE_BASE_URL, headers=HEADERS, timeout=10.0
-    ) as client:
-        while True:
-            response = await client.get(
-                f"/projects/{REDMINE_PROJECT_ID}/memberships.json",
-                params={"limit": limit, "offset": offset},
-            )
-            if response.status_code != 200:
-                break
-            body = response.json()
-            memberships = body.get("memberships", [])
-            for membership in memberships:
-                user = membership.get("user")
-                if user:
-                    names[int(user["id"])] = user.get("name", "")
-            total_count = int(body.get("total_count", len(memberships)))
-            offset += len(memberships)
-            if not memberships or offset >= total_count:
-                break
-
-    return names
 
 
 async def _custom_field_ids() -> Dict[str, int]:
@@ -897,8 +748,9 @@ async def list_faqs(
     limit: int = 20,
     offset: int = 0,
     session: SessionData = Depends(require_session),
+    members: MemberDirectory = Depends(get_members),
 ):
-    await _require_faq_read(session)
+    await _require_faq_read(session, members)
     if limit < 1 or limit > 100 or offset < 0:
         raise HTTPException(status_code=422, detail="ページネーション指定が不正です")
 
@@ -943,8 +795,9 @@ async def list_faqs(
 async def create_faq(
     faq_data: FaqWriteRequest,
     session: SessionData = Depends(require_session),
+    members: MemberDirectory = Depends(get_members),
 ):
-    await _require_faq_write(session)
+    await _require_faq_write(session, members)
     question, answer = _validated_faq_fields(faq_data.question, faq_data.answer)
     title = f"{FAQ_PAGE_PREFIX}{uuid.uuid4().hex}"
     async with _client(session.redmine_api_key) as client:
@@ -965,8 +818,9 @@ async def create_faq(
 async def get_faq(
     faq_id: str,
     session: SessionData = Depends(require_session),
+    members: MemberDirectory = Depends(get_members),
 ):
-    await _require_faq_read(session)
+    await _require_faq_read(session, members)
     title = _faq_page_title(faq_id)
     async with _client(session.redmine_api_key) as client:
         page = await _redmine_faq_page(client, title)
@@ -980,8 +834,9 @@ async def update_faq(
     faq_id: str,
     faq_data: FaqWriteRequest,
     session: SessionData = Depends(require_session),
+    members: MemberDirectory = Depends(get_members),
 ):
-    await _require_faq_write(session)
+    await _require_faq_write(session, members)
     question, answer = _validated_faq_fields(faq_data.question, faq_data.answer)
     if faq_data.version is None or faq_data.version < 1:
         raise HTTPException(status_code=422, detail="FAQのバージョンが必要です")
@@ -1013,8 +868,9 @@ async def update_faq(
 async def delete_faq(
     faq_id: str,
     session: SessionData = Depends(require_session),
+    members: MemberDirectory = Depends(get_members),
 ):
-    await _require_faq_write(session)
+    await _require_faq_write(session, members)
     title = _faq_page_title(faq_id)
     async with _client(session.redmine_api_key) as client:
         response = await client.delete(_faq_page_path(title))
@@ -1044,67 +900,6 @@ async def priority_options(session: SessionData = Depends(require_session)):
     ]
 
 
-@app.post("/auth/login", response_model=AuthSessionOutput, tags=["Authentication"])
-async def login(
-    credentials: LoginRequest,
-    response: Response,
-    store: SessionRepository = Depends(get_session_store),
-):
-    username = credentials.username.strip()
-    if not username or not credentials.password:
-        raise HTTPException(status_code=422, detail="Username and password are required")
-
-    try:
-        session = await authenticate_with_redmine(
-            REDMINE_BASE_URL, username, credentials.password
-        )
-    except (httpx.HTTPError, RuntimeError, KeyError, ValueError):
-        # Do not expose whether the account exists or why Redmine rejected it.
-        raise HTTPException(status_code=401, detail="Invalid username or password") from None
-    if session is None:
-        raise HTTPException(status_code=401, detail="Invalid username or password")
-
-    session_id = await store.create(session)
-    response.set_cookie(
-        key=SESSION_COOKIE_NAME,
-        value=session_id,
-        max_age=SESSION_MAX_AGE_SECONDS,
-        httponly=True,
-        secure=SESSION_COOKIE_SECURE,
-        samesite="lax",
-        path="/",
-    )
-    return {
-        "authenticated": True,
-        "user": await _session_user(session),
-    }
-
-
-@app.get("/auth/session", response_model=AuthSessionOutput, tags=["Authentication"])
-async def current_session(session: SessionData = Depends(require_session)):
-    return {
-        "authenticated": True,
-        "user": await _session_user(session),
-    }
-
-
-@app.post("/auth/logout", response_model=DetailOutput, tags=["Authentication"])
-async def logout(
-    response: Response,
-    session_id: Optional[str] = Cookie(default=None, alias=SESSION_COOKIE_NAME),
-    store: SessionRepository = Depends(get_session_store),
-):
-    if session_id:
-        await store.delete(session_id)
-    response.delete_cookie(
-        SESSION_COOKIE_NAME,
-        path="/",
-        httponly=True,
-        secure=SESSION_COOKIE_SECURE,
-        samesite="lax",
-    )
-    return {"detail": "Logged out"}
-
 @app.post(
     "/tickets",
     response_model=TicketOutput,
@@ -1114,6 +909,7 @@ async def logout(
 async def create_ticket(
     ticket_data: CreateTicketRequest,
     session: SessionData = Depends(require_session),
+    members: MemberDirectory = Depends(get_members),
 ):
     with tracer.start_as_current_span("create_ticket") as span:
         subject = ticket_data.subject.strip()
@@ -1138,7 +934,7 @@ async def create_ticket(
         if ticket_data.tracker != "customer_visit" and scheduling_values:
             raise HTTPException(status_code=422, detail="訪問希望情報は客先同行でのみ指定できます")
 
-        roles = await _required_user_roles(session.redmine_user_id)
+        roles = await required_roles(members, session.redmine_user_id)
         field_values = {
             "customer_id": ticket_data.customer_id.strip(),
         }
@@ -1179,13 +975,14 @@ async def create_ticket(
     tags=["Tickets"],
 )
 async def list_tickets(
-    request: Request, session: SessionData = Depends(require_session)
+    request: Request, session: SessionData = Depends(require_session),
+    members: MemberDirectory = Depends(get_members),
 ):
     with tracer.start_as_current_span("list_tickets") as span:
         qs = dict(request.query_params)
         status_key = qs.get("status", "")
         responder_view = qs.get("view") == "responder"
-        roles = await _required_user_roles(session.redmine_user_id)
+        roles = await required_roles(members, session.redmine_user_id)
         is_support = ROLE_SUPPORT in roles
         is_sales = ROLE_SALES in roles
         if responder_view and not is_support:
@@ -1274,8 +1071,8 @@ async def list_tickets(
                     "Rejected",
                 }
                 try:
-                    support_ids = await _support_user_ids()
-                except (httpx.HTTPError, RuntimeError, ValueError, KeyError):
+                    support_ids = await members.support_ids()
+                except IntegrationError:
                     support_ids = {session.redmine_user_id}
                 issues = [
                     issue
@@ -1347,7 +1144,10 @@ async def list_tickets(
     response_model_exclude_unset=True,
     tags=["Tickets"],
 )
-async def get_ticket(ticket_id: int, session: SessionData = Depends(require_session)):
+async def get_ticket(
+    ticket_id: int, session: SessionData = Depends(require_session),
+    members: MemberDirectory = Depends(get_members),
+):
     with tracer.start_as_current_span("get_ticket") as span:
         span.set_attribute("ticket.id", ticket_id)
         async with _client(session.redmine_api_key) as c:
@@ -1357,12 +1157,12 @@ async def get_ticket(ticket_id: int, session: SessionData = Depends(require_sess
             if r.status_code != 200:
                 return JSONResponse(status_code=r.status_code, content={"detail": r.text})
             i = r.json()["issue"]
-            roles = await _required_user_roles(session.redmine_user_id)
+            roles = await required_roles(members, session.redmine_user_id)
             is_support = ROLE_SUPPORT in roles
             data = _issue_to_dict(i, include_support_only=is_support)
             try:
-                user_names = await _project_user_names()
-            except (httpx.HTTPError, ValueError, KeyError):
+                user_names = dict(await members.names())
+            except IntegrationError:
                 user_names = {}
             user_names[session.redmine_user_id] = session.name
             assigned_to = i.get("assigned_to")
@@ -1402,6 +1202,7 @@ async def update_custom_fields(
     ticket_id: int,
     field_data: UpdateCustomFieldsRequest,
     session: SessionData = Depends(require_session),
+    members: MemberDirectory = Depends(get_members),
 ):
     values = field_data.model_dump(exclude_unset=True)
     if not values:
@@ -1409,7 +1210,7 @@ async def update_custom_fields(
     if "visit_mode" in values and values["visit_mode"] is None:
         raise HTTPException(status_code=422, detail="同行方法は必須です")
 
-    roles = await _required_user_roles(session.redmine_user_id)
+    roles = await required_roles(members, session.redmine_user_id)
     if ROLE_SUPPORT not in roles and (
         "visit_mode" in values
         or CUSTOMER_VISIT_SCHEDULING_FIELDS.intersection(values)
@@ -1509,6 +1310,7 @@ async def answer_ticket(
     ticket_id: int,
     comment_data: AddCommentRequest,
     session: SessionData = Depends(require_session),
+    members: MemberDirectory = Depends(get_members),
 ):
     """Add an answer and return the ticket to the user who created it."""
     with tracer.start_as_current_span("answer_ticket") as span:
@@ -1517,7 +1319,7 @@ async def answer_ticket(
         if not body:
             return JSONResponse(status_code=422, content={"detail": "body is required"})
 
-        await _require_support_role(session.redmine_user_id)
+        await require_support(members, session.redmine_user_id)
 
         answered_status_id = _resolve_status_id("answered")
         if answered_status_id is None:
@@ -1570,10 +1372,11 @@ UpdatePriorityRequest = UpdatePriorityInput
 async def claim_ticket(
     ticket_id: int,
     session: SessionData = Depends(require_session),
+    members: MemberDirectory = Depends(get_members),
 ):
     """Assign a ticket to the currently signed-in Redmine user."""
     with tracer.start_as_current_span("claim_ticket") as span:
-        await _require_support_role(session.redmine_user_id)
+        await require_support(members, session.redmine_user_id)
         span.set_attribute("ticket.id", ticket_id)
         span.set_attribute("assignee.id", session.redmine_user_id)
         in_progress_id = _resolve_status_id("in_progress")

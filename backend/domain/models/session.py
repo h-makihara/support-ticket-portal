@@ -3,6 +3,9 @@
 from dataclasses import dataclass
 
 
+SESSION_TTL_SECONDS = 21_600
+
+
 @dataclass(frozen=True)
 class SessionData:
     """Server-side identity; the Redmine API key must never cross the API boundary."""

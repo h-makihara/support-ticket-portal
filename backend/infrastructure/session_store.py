@@ -1,16 +1,12 @@
-"""Redmine authentication and Redis-backed session adapter."""
+"""Redis-backed session adapter."""
 
 import json
 import secrets
 from dataclasses import asdict
-from datetime import datetime, timezone
 
-import httpx
 from redis.asyncio import Redis
 
-from backend.domain.models.session import SessionData
-
-SESSION_TTL_SECONDS = 21_600
+from backend.domain.models.session import SESSION_TTL_SECONDS, SessionData
 
 
 class SessionStore:
@@ -41,25 +37,3 @@ class SessionStore:
 
     async def close(self) -> None:
         await self.redis.aclose()
-
-
-async def authenticate_with_redmine(base_url: str, username: str, password: str) -> SessionData | None:
-    async with httpx.AsyncClient(base_url=base_url, timeout=10.0) as client:
-        response = await client.get(
-            "/users/current.json",
-            auth=httpx.BasicAuth(username, password),
-            headers={"Accept": "application/json"},
-        )
-    if response.status_code in (401, 403):
-        return None
-    response.raise_for_status()
-    user = response.json().get("user", {})
-    api_key = user.get("api_key")
-    if not api_key:
-        raise RuntimeError("Redmine did not return an API key for the authenticated user")
-    name = f"{user.get('firstname', '')} {user.get('lastname', '')}".strip() or user.get("login", username)
-    return SessionData(
-        redmine_user_id=int(user["id"]), username=user.get("login", username), name=name,
-        redmine_api_key=api_key, created_at=datetime.now(timezone.utc).isoformat(),
-        is_admin=bool(user.get("admin", False)),
-    )
