@@ -4,27 +4,19 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Ticket } from "../api/client";
+import { defaultApi } from "../api/client";
+import { ApiProvider } from "../api/context";
+import type { Ticket } from "../api/contracts";
+import { editableTicketFields } from "../ticketFields";
 import { TicketDetail } from "./TicketDetail";
 
-const {
-  getTicketMock,
-  getTicketPriorityOptionsMock,
-  getTicketStatusOptionsMock,
-  updateTicketCustomFieldsMock,
-} = vi.hoisted(() => ({
-  getTicketMock: vi.fn(),
-  getTicketPriorityOptionsMock: vi.fn(),
-  getTicketStatusOptionsMock: vi.fn(),
-  updateTicketCustomFieldsMock: vi.fn(),
-}));
-
-vi.mock("../api/client", () => ({
-  getTicket: getTicketMock,
-  getTicketPriorityOptions: getTicketPriorityOptionsMock,
-  getTicketStatusOptions: getTicketStatusOptionsMock,
-  updateTicketCustomFields: updateTicketCustomFieldsMock,
-}));
+const api = {
+  ...defaultApi,
+  getTicket: vi.fn(),
+  getTicketPriorityOptions: vi.fn(),
+  getTicketStatusOptions: vi.fn(),
+  updateTicketCustomFields: vi.fn(),
+};
 
 afterEach(cleanup);
 
@@ -52,31 +44,70 @@ function ticket(tracker: Ticket["tracker"], trackerName: string): Ticket {
 
 function renderTicketDetail(user = supportUser) {
   render(
-    <MemoryRouter initialEntries={["/tickets/1"]}>
-      <Routes>
-        <Route
-          path="/tickets/:id"
-          element={<TicketDetail user={user} />}
-        />
-      </Routes>
-    </MemoryRouter>,
+    <ApiProvider value={api}>
+      <MemoryRouter initialEntries={["/tickets/1"]}>
+        <Routes>
+          <Route
+            path="/tickets/:id"
+            element={<TicketDetail user={user} />}
+          />
+        </Routes>
+      </MemoryRouter>
+    </ApiProvider>,
   );
 }
 
 beforeEach(() => {
-  getTicketMock.mockReset();
-  getTicketStatusOptionsMock
+  api.getTicket.mockReset();
+  api.getTicketStatusOptions
     .mockReset()
     .mockResolvedValue([{ id: 1, label: "新規" }]);
-  getTicketPriorityOptionsMock
+  api.getTicketPriorityOptions
     .mockReset()
     .mockResolvedValue([{ id: 1, label: "通常", is_default: true }]);
-  updateTicketCustomFieldsMock.mockReset().mockResolvedValue(undefined);
+  api.updateTicketCustomFields.mockReset().mockResolvedValue(undefined);
 });
 
 describe("TicketDetail tracker controls", () => {
+  it("omits a null visit mode but keeps clearable fields for support", () => {
+    const fields = editableTicketFields({
+      ...ticket("customer_visit", "客先同行"),
+      visit_mode: null,
+      preferred_start_at_1: null,
+      meeting_duration_minutes: null,
+    }, supportUser);
+
+    expect(fields).not.toHaveProperty("visit_mode");
+    expect(fields).toMatchObject({
+      preferred_start_at_1: null,
+      meeting_duration_minutes: null,
+    });
+  });
+
+  it("lets sales edit the customer ID without sending report completion", async () => {
+    api.getTicket.mockResolvedValue({
+      ...ticket("report", "報告書"),
+      report_delivered: false,
+    });
+    renderTicketDetail({
+      id: 2,
+      username: "sales",
+      name: "営業",
+      roles: ["sales"],
+    });
+
+    fireEvent.change(await screen.findByLabelText("顧客ID"), {
+      target: { value: "C-200" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "対応情報を更新" }));
+
+    expect(api.updateTicketCustomFields).toHaveBeenCalledWith(1, {
+      customer_id: "C-200",
+    });
+  });
+
   it("shows only the report completion control for report tickets", async () => {
-    getTicketMock.mockResolvedValue(ticket("report", "報告書"));
+    api.getTicket.mockResolvedValue(ticket("report", "報告書"));
     renderTicketDetail();
 
     expect(await screen.findByText("依頼内容: 報告書")).toBeVisible();
@@ -87,7 +118,7 @@ describe("TicketDetail tracker controls", () => {
   });
 
   it("shows only the schedule completion control for customer-visit tickets", async () => {
-    getTicketMock.mockResolvedValue({
+    api.getTicket.mockResolvedValue({
       ...ticket("customer_visit", "客先同行"),
       visit_mode: "オンライン",
     });
@@ -104,7 +135,7 @@ describe("TicketDetail tracker controls", () => {
     fireEvent.click(screen.getByRole("button", { name: "対応情報を更新" }));
 
     await waitFor(() =>
-      expect(updateTicketCustomFieldsMock).toHaveBeenCalledWith(
+      expect(api.updateTicketCustomFields).toHaveBeenCalledWith(
         1,
         expect.objectContaining({ visit_mode: "オフライン" }),
       ),
@@ -112,7 +143,7 @@ describe("TicketDetail tracker controls", () => {
   });
 
   it("shows the visit mode as text to sales users", async () => {
-    getTicketMock.mockResolvedValue({
+    api.getTicket.mockResolvedValue({
       ...ticket("customer_visit", "客先同行"),
       visit_mode: "オフライン",
     });
@@ -128,7 +159,7 @@ describe("TicketDetail tracker controls", () => {
   });
 
   it("lets support update customer visit schedule preferences", async () => {
-    getTicketMock.mockResolvedValue({
+    api.getTicket.mockResolvedValue({
       ...ticket("customer_visit", "客先同行"),
       visit_mode: "オンライン",
       preferred_start_at_1: "2026-09-01 10:00",
@@ -146,7 +177,7 @@ describe("TicketDetail tracker controls", () => {
     fireEvent.click(screen.getByRole("button", { name: "対応情報を更新" }));
 
     await waitFor(() =>
-      expect(updateTicketCustomFieldsMock).toHaveBeenCalledWith(
+      expect(api.updateTicketCustomFields).toHaveBeenCalledWith(
         1,
         expect.objectContaining({
           preferred_start_at_1: "2026-09-03 09:00",
@@ -158,7 +189,7 @@ describe("TicketDetail tracker controls", () => {
   });
 
   it("shows customer visit schedule preferences as text to sales users", async () => {
-    getTicketMock.mockResolvedValue({
+    api.getTicket.mockResolvedValue({
       ...ticket("customer_visit", "客先同行"),
       visit_mode: "オンライン",
       preferred_start_at_1: "2026-09-01 10:00",
@@ -178,10 +209,10 @@ describe("TicketDetail tracker controls", () => {
     expect(screen.queryByLabelText("開始希望日時 第一希望")).not.toBeInTheDocument();
   });
 
-  it.each(["オンライン", undefined])(
+  it.each(["オンライン", undefined, null])(
     "lets sales update customer ID without resending visit mode (%s)",
     async (visitMode) => {
-      getTicketMock.mockResolvedValue({
+      api.getTicket.mockResolvedValue({
         ...ticket("customer_visit", "客先同行"),
         visit_mode: visitMode,
       });
@@ -202,28 +233,31 @@ describe("TicketDetail tracker controls", () => {
       fireEvent.click(updateButton);
 
       await waitFor(() =>
-        expect(updateTicketCustomFieldsMock).toHaveBeenCalledWith(1, {
+        expect(api.updateTicketCustomFields).toHaveBeenCalledWith(1, {
           customer_id: "C-200",
         }),
       );
     },
   );
 
-  it("requires support users to select a missing visit mode before updating", async () => {
-    getTicketMock.mockResolvedValue({
-      ...ticket("customer_visit", "客先同行"),
-      visit_mode: undefined,
-    });
-    renderTicketDetail();
+  it.each([null, undefined])(
+    "requires support users to select a missing visit mode before updating (%s)",
+    async (visitMode) => {
+      api.getTicket.mockResolvedValue({
+        ...ticket("customer_visit", "客先同行"),
+        visit_mode: visitMode,
+      });
+      renderTicketDetail();
 
-    expect(await screen.findByLabelText("同行方法")).toBeRequired();
-    expect(
-      screen.getByRole("button", { name: "対応情報を更新" }),
-    ).toBeDisabled();
-  });
+      expect(await screen.findByLabelText("同行方法")).toBeRequired();
+      expect(
+        screen.getByRole("button", { name: "対応情報を更新" }),
+      ).toBeDisabled();
+    },
+  );
 
   it("shows neither completion control for inquiry tickets", async () => {
-    getTicketMock.mockResolvedValue(ticket("inquiry", "問い合わせ"));
+    api.getTicket.mockResolvedValue(ticket("inquiry", "問い合わせ"));
     renderTicketDetail();
 
     expect(await screen.findByText("依頼内容: 問い合わせ")).toBeVisible();

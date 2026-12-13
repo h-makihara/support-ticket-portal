@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom'
-import { AuthUser } from '../api/client'
+import type { AuthUser } from '../api/contracts'
 import { hasCapability } from '../authz'
 import type { Capability } from '../authz'
 

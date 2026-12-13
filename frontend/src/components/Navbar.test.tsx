@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AuthUser } from '../api/client'
+import type { AuthUser } from '../api/contracts'
 import { Navbar } from './Navbar'
 
 afterEach(cleanup)

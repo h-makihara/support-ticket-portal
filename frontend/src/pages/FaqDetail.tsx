@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { AuthUser, deleteFaq, Faq, getFaq } from '../api/client'
+import { useApi } from '../api/context'
+import type { AuthUser, Faq } from '../api/contracts'
 import { hasCapability } from '../authz'
 
 export function FaqDetail({ user }: { user: AuthUser }) {
+  const api = useApi()
   const { id = '' } = useParams()
   const navigate = useNavigate()
   const [faq, setFaq] = useState<Faq | null>(null)
@@ -13,17 +15,17 @@ export function FaqDetail({ user }: { user: AuthUser }) {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    getFaq(id)
+    api.getFaq(id)
       .then(setFaq)
       .catch(e => setError(e instanceof Error ? e.message : 'FAQの取得に失敗しました'))
       .finally(() => setLoading(false))
-  }, [id])
+  }, [api, id])
 
   async function remove() {
     setDeleting(true)
     setError(null)
     try {
-      await deleteFaq(id)
+      await api.deleteFaq(id)
       navigate('/faqs')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'FAQの削除に失敗しました')

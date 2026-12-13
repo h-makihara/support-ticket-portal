@@ -9,25 +9,42 @@ import { Login } from './pages/Login'
 import { FaqList } from './pages/FaqList'
 import { FaqDetail } from './pages/FaqDetail'
 import { FaqForm } from './pages/FaqForm'
-import { AuthUser, getSession, logout } from './api/client'
+import { useApi } from './api/context'
+import type { AuthUser, PortalApi } from './api/contracts'
 import { RequireCapability } from './components/RequireCapability'
 
 function App() {
-  const [user, setUser] = useState<AuthUser | null>(null)
-  const [checking, setChecking] = useState(true)
+  const api = useApi()
+  const [session, setSession] = useState<{ api: PortalApi, user?: AuthUser | null }>({ api })
 
-  useEffect(() => {
-    getSession().then(session => setUser(session.user)).catch(() => setUser(null)).finally(() => setChecking(false))
-    const expired = () => setUser(null)
-    window.addEventListener('auth:unauthorized', expired)
-    return () => window.removeEventListener('auth:unauthorized', expired)
-  }, [])
-
-  async function handleLogout() {
-    try { await logout() } finally { setUser(null) }
+  function setUser(user: AuthUser | null) {
+    setSession(current => current.api === api ? { api, user } : current)
   }
 
-  if (checking) return <div className="loading auth-loading">ログイン状態を確認しています…</div>
+  useEffect(() => {
+    let active = true
+    setSession({ api })
+    const expired = (event: Event) => {
+      const scope = event instanceof CustomEvent ? event.detail?.sessionScope : undefined
+      if (scope === undefined || scope === api.sessionScope) setUser(null)
+    }
+    window.addEventListener('auth:unauthorized', expired)
+    api.getSession().then(
+      result => { if (active) setUser(result.user) },
+      () => { if (active) setUser(null) },
+    )
+    return () => {
+      active = false
+      window.removeEventListener('auth:unauthorized', expired)
+    }
+  }, [api])
+
+  async function handleLogout() {
+    try { await api.logout() } finally { setUser(null) }
+  }
+
+  const user = session.api === api ? session.user : undefined
+  if (user === undefined) return <div className="loading auth-loading">ログイン状態を確認しています…</div>
   if (!user) return <Login onLogin={setUser} />
 
   return (

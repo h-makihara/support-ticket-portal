@@ -1,16 +1,16 @@
 import { useEffect, useState, type SubmitEvent } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import {
+import { useApi } from "../api/context";
+import type {
   AuthUser,
-  createTicket,
-  getTicketPriorityOptions,
   TicketPriorityOption,
   TrackerKey,
   VisitMode,
-} from "../api/client";
+} from "../api/contracts";
 import { normalizePriorityName } from "../priority";
 
 export function TicketCreate({ user }: { user: AuthUser }) {
+  const api = useApi();
   const navigate = useNavigate();
   const [subject, setSubject] = useState("");
   const [description, setDescription] = useState("");
@@ -30,7 +30,7 @@ export function TicketCreate({ user }: { user: AuthUser }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    getTicketPriorityOptions()
+    api.getTicketPriorityOptions()
       .then((options) => {
         setPriorityOptions(options);
         setPriority(
@@ -44,7 +44,7 @@ export function TicketCreate({ user }: { user: AuthUser }) {
           e instanceof Error ? e.message : "優先度設定の取得に失敗しました",
         ),
       );
-  }, []);
+  }, [api]);
 
   const handleSubmit = async (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -66,7 +66,7 @@ export function TicketCreate({ user }: { user: AuthUser }) {
     setLoading(true);
     setError(null); // Clear previous errors on new submit
     try {
-      const ticket = await createTicket({
+      const ticket = await api.createTicket({
         tracker,
         subject,
         description,
