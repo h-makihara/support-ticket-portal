@@ -12,18 +12,37 @@ backend/
 ├── application/
 │   ├── schemas/            # APIのINPUT / OUTPUT契約
 │   ├── presenters/         # ドメインモデルから公開OUTPUTへの変換
-│   └── ports.py            # 外部永続化に要求するインターフェース
+│   ├── ports.py            # 認証、メンバー照会、セッションの契約
+│   ├── identity.py         # 認証とロール確認
+│   ├── faq.py              # FAQ の契約と業務処理
+│   ├── tickets.py          # チケットとステータスの契約
+│   ├── ticket_queries.py   # 公開範囲、一覧、回答者キュー
+│   └── ticket_commands.py  # 作成、更新、状態遷移と反映確認
 ├── infrastructure/
 │   ├── redmine/            # Redmine JSONとの変換（腐敗防止層）
-│   └── session_store.py    # RedisセッションとRedmine認証
+│   ├── session_store.py    # Redisセッション
+│   └── telemetry.py        # 標準構成のログとトレース
 ├── presentation/api/       # HTTP固有の応答・エラー処理
-├── app.py                  # Composition RootとFastAPIルート
+├── bootstrap.py            # FastAPI の組み立てとライフサイクル
+├── app.py                  # 標準の連携先を選ぶ ASGI エントリーポイント
 └── auth.py                 # 旧import向け互換ファサード
 ```
 
 依存方向は `presentation → application → domain`、`infrastructure → application/domain` です。`app.py` はComposition Rootとして具象アダプターを組み立てます。Redmineのissue JSONは `infrastructure/redmine/mappers.py` でドメインの `Ticket` へ変換し、support専用フィールドの公開可否はapplication presenterで制御します。
 
 HTTP契約は [Backend API仕様](api.md) にまとめています。PydanticのINPUT/OUTPUTスキーマを全ルートへ明示しているため、`/openapi.json`、`/docs`、`/redoc` と文書の型定義は同じ実装を正とします。
+
+## 外部連携の差し替え
+
+標準起動では `backend.app:app` が Redmine、Redis、OpenTelemetry を組み立てます。
+別構成では `backend.bootstrap` の `Providers` に各実装を渡し、`create_app(providers)` を呼びます。
+このファクトリーは Redmine の環境変数や OTLP エクスポーターを必要としません。
+外部通信なしで起動する例は [test_bootstrap.py](../tests/test_bootstrap.py) にあります。
+
+- `sessions` と `statuses` はアプリ単位で用意します。起動時にステータスを読み込み、起動失敗時も終了時もセッションストアを閉じます。
+- `authenticator` と `members` は独立して交換できます。照会不能時は `IntegrationError` を送出し、権限を確認できない操作を拒否します。
+- `tickets` と `faqs` は `SessionData` を受け取り、その利用者用のリポジトリを返す非同期コンテキストマネージャーです。リクエストをまたいで利用者キーを共有しません。
+- チケットの履歴はアダプターでフィールド名をポータルのキーに変換します。公開項目とサポート専用の変更履歴はプレゼンターで制御します。
 
 ## 実行構成
 
