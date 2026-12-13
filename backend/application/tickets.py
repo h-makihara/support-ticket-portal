@@ -45,6 +45,8 @@ class TicketCandidate:
     author_id: int | None
     assignee_id: int | None
     materialize: Callable[[], Ticket]
+    workflow_key: str | None = None
+    has_unidentified_assignee: bool = False
 
 
 @dataclass(frozen=True)

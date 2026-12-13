@@ -40,7 +40,9 @@ class TicketQueries:
             queue_ids = {self.statuses.resolve(key) for key in QUEUE_STATUSES} - {None}
             tickets = [
                 ticket for ticket in tickets
-                if ticket.status_id in queue_ids
+                if (ticket.workflow_key in QUEUE_STATUSES
+                    if ticket.workflow_key else ticket.status_id in queue_ids)
+                and not ticket.has_unidentified_assignee
                 and (ticket.assignee_id is None or ticket.assignee_id in support_ids)
             ]
         elif not support:

@@ -29,6 +29,15 @@ _DEFAULT_KEY_FALLBACK: dict[str, int] = {
 }
 
 
+def workflow_key(name: str, slug: str = "") -> str | None:
+    normalized = name.strip().casefold()
+    slug = slug.strip().casefold()
+    for key, aliases in _ENGLISH_KEY_MATCHERS.items():
+        if slug == key or slug in aliases or normalized in aliases:
+            return key
+    return None
+
+
 class RedmineStatuses:
     def __init__(self, connection: Redmine):
         self.connection = connection
@@ -52,14 +61,10 @@ class RedmineStatuses:
             name = status["name"]
             if not isinstance(name, str) or not name.strip():
                 raise ValueError("Missing status name")
-            normalized = name.strip().casefold()
-            slug = status.get("slug", "").strip().casefold()
             names[sid] = name
-            keys[normalized] = sid
-            for key, aliases in _ENGLISH_KEY_MATCHERS.items():
-                if slug == key or slug in aliases or normalized in aliases:
-                    keys[key] = sid
-                    break
+            keys[name.strip().casefold()] = sid
+            if workflow := workflow_key(name, status.get("slug", "")):
+                keys[workflow] = sid
         # Publish only a fully parsed snapshot.
         self.names, self._keys = names, keys
 

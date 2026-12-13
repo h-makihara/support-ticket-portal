@@ -1010,3 +1010,27 @@ def test_sales_cannot_see_legacy_support_audit(client):
         return_value=httpx.Response(200, json={"issue": issue})
     )
     assert client.get("/tickets/100").json()["audit_log"] == []
+
+
+def test_queue_recognizes_known_status_when_catalog_ids_are_stale(client):
+    from tests.conftest import MOCK_TICKET_LIST
+
+    issue = {**MOCK_TICKET_LIST["issues"][0], "status": {"id": 22, "name": "対応中"}}
+    respx.get("http://test-redmine:3000/issues.json").mock(
+        return_value=httpx.Response(200, json={"issues": [issue]})
+    )
+    response = client.get("/tickets?view=responder")
+    assert [item["id"] for item in response.json()["tickets"]] == [100]
+
+
+def test_malformed_member_ids_do_not_break_other_tickets_or_enter_queue(client):
+    from tests.conftest import MOCK_TICKET_LIST
+
+    first, other = MOCK_TICKET_LIST["issues"]
+    other = {**other, "author": {"id": "unknown"}, "assigned_to": {"name": "Unknown"}}
+    respx.get("http://test-redmine:3000/issues.json").mock(
+        return_value=httpx.Response(200, json={"issues": [first, other]})
+    )
+    assert client.get("/tickets?limit=1").status_code == 200
+    queue = client.get("/tickets?view=responder")
+    assert [item["id"] for item in queue.json()["tickets"]] == [100]
