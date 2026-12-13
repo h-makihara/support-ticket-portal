@@ -30,9 +30,9 @@ def _parse_faq_page(page: dict) -> FaqOutput | None:
         question=match.group("question").strip(),
         answer=match.group("answer").strip(),
         version=int(page.get("version", 1)),
-        author=author.get("name", "") if isinstance(author, dict) else "",
-        created_on=page.get("created_on", ""),
-        updated_on=page.get("updated_on", ""),
+        author=(author.get("name") or "") if isinstance(author, dict) else "",
+        created_on=page.get("created_on") or "",
+        updated_on=page.get("updated_on") or "",
     )
 
 

@@ -154,3 +154,12 @@ def test_stale_update_preserves_original_page(client):
     response = client.put("/faqs/test", json={"question": "New", "answer": "A", "version": 1})
     assert response.status_code == 409
     assert pages["FAQ_test"] == wiki_page("FAQ_test", version=2)
+
+
+def test_unrelated_page_with_nullable_metadata_does_not_break_search(client):
+    other = wiki_page("FAQ_other", question="Other", answer="Other")
+    other.update(author={"name": None}, created_on=None, updated_on=None)
+    register_faq_routes({"FAQ_target": wiki_page("FAQ_target"), "FAQ_other": other})
+    response = client.get("/faqs", params={"q": QUESTION})
+    assert response.status_code == 200
+    assert [faq["id"] for faq in response.json()["faqs"]] == ["target"]
