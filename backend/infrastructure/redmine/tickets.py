@@ -20,6 +20,7 @@ from backend.infrastructure.redmine.fields import (
     _custom_fields_payload, _issue_priorities, _tracker_id,
 )
 from backend.infrastructure.redmine.mappers import issue_to_ticket, optional_id
+from backend.infrastructure.redmine.statuses import workflow_key
 
 logger = logging.getLogger(__name__)
 
@@ -60,10 +61,15 @@ class RedmineTickets:
                 if not isinstance(tracker, dict) or tracker.get("name") not in TRACKER_KEYS_BY_NAME:
                     logger.warning("Skipping unsupported tracker on issue %s", issue.get("id"))
                     continue
+                status = issue.get("status") or {}
+                assignee = issue.get("assigned_to")
+                assignee_id = optional_id(assignee)
                 tickets.append(TicketCandidate(
-                    status_id=optional_id(issue.get("status")),
+                    status_id=optional_id(status),
+                    workflow_key=workflow_key(str(status.get("name", ""))),
+                    has_unidentified_assignee=bool(assignee and assignee_id is None),
                     author_id=optional_id(issue.get("author")),
-                    assignee_id=optional_id(issue.get("assigned_to")),
+                    assignee_id=assignee_id,
                     materialize=partial(issue_to_ticket, issue, CUSTOM_FIELD_DEFINITIONS),
                 ))
             offset += len(issues)
@@ -127,13 +133,14 @@ class RedmineTickets:
     async def state(self, ticket_id: int) -> TicketState:
         issue = await self._issue(ticket_id)
         assignee = issue.get("assigned_to")
+        assignee_id = optional_id(assignee)
         return TicketState(
-            has_unidentified_assignee=bool(assignee and assignee.get("id") is None),
+            has_unidentified_assignee=bool(assignee and assignee_id is None),
             tracker=TRACKER_KEYS_BY_NAME.get((issue.get("tracker") or {}).get("name")),
             author_id=optional_id(issue.get("author")),
             status_id=optional_id(issue.get("status")),
             priority_id=optional_id(issue.get("priority")),
-            assignee_id=optional_id(issue.get("assigned_to")),
+            assignee_id=assignee_id,
         )
 
     async def update(self, ticket_id: int, change: TicketChange) -> None:
