@@ -14,6 +14,9 @@ environments:
   int:
     values:
       - deploy/environments/int.yaml
+{{ if env "PORTAL_K3S_INT_VALUES" }}
+      - {{ env "PORTAL_K3S_INT_VALUES" | quote }}
+{{ end }}
   dev:
     values:
       - deploy/environments/dev.yaml
@@ -44,8 +47,10 @@ releases:
             ingressClass: {{ .Values.traefik.bundledIngressClass | quote }}
             namespaces:
               - {{ env "PORTAL_NAMESPACE" | default (printf "support-ticket-portal-%s" .Environment.Name) | quote }}
-              {{- range (.Values.traefik.additionalNamespaces | default (list)) }}
+              {{- if hasKey .Values.traefik "additionalNamespaces" }}
+              {{- range .Values.traefik.additionalNamespaces }}
               - {{ . | quote }}
+              {{- end }}
               {{- end }}
         rbac:
           enabled: true
@@ -65,6 +70,9 @@ releases:
     {{- end }}
     values:
       - deploy/environments/{{ .Environment.Name }}.yaml
+{{ if and (eq .Environment.Name "int") (env "PORTAL_K3S_INT_VALUES") }}
+      - {{ env "PORTAL_K3S_INT_VALUES" | quote }}
+{{ end }}
       - environment: {{ .Environment.Name | quote }}
         blueGreen:
           phase: {{ env "PORTAL_BLUE_GREEN_PHASE" | default "active" | quote }}
@@ -79,7 +87,13 @@ releases:
           className: {{ if .Values.traefik.install }}{{ .Values.traefik.bundledIngressClass | quote }}{{ else }}{{ .Values.traefik.externalIngressClass | quote }}{{ end }}
         backendIngress:
           className: {{ if .Values.traefik.install }}{{ .Values.traefik.bundledIngressClass | quote }}{{ else }}{{ .Values.traefik.externalIngressClass | quote }}{{ end }}
+{{ if and (eq .Environment.Name "int") (env "PORTAL_K3S_INT_VALUES") }}
+        k3sIntMode: true
+{{ end }}
         secrets:
+{{ if and (eq .Environment.Name "int") (env "PORTAL_K3S_INT_VALUES") }}
+          initialRedmineAdminPassword: {{ env "PORTAL_K3S_ADMIN_PASSWORD" | quote }}
+{{ end }}
           redmineApiKey: {{ requiredEnv "REDMINE_API_KEY" | quote }}
           redmineSecretKeyBase: {{ requiredEnv "REDMINE_SECRET_KEY_BASE" | quote }}
           postgresPassword: {{ requiredEnv "POSTGRES_PASSWORD" | quote }}
