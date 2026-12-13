@@ -123,6 +123,8 @@ export interface NewTicket extends TicketCustomFields {
 }
 
 export interface PortalApi {
+  /** Identifies this client's auth:unauthorized events without exposing credentials. */
+  readonly sessionScope?: symbol
   getSession(): Promise<AuthSession>
   login(username: string, password: string): Promise<AuthSession>
   logout(): Promise<{ detail: string }>

@@ -4,8 +4,10 @@ import { createJsonRequest } from './http'
 export type * from './contracts'
 
 export function createPortalApi(send?: typeof fetch): PortalApi {
-  const request = createJsonRequest(send)
+  const sessionScope = Symbol()
+  const request = createJsonRequest(sessionScope, send)
   return {
+    sessionScope,
     getSession: () => request('/auth/session'),
     login: (username, password) => request('/auth/login', 'POST', { username, password }),
     logout: () => request('/auth/logout', 'POST'),

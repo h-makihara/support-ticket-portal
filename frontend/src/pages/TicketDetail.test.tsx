@@ -84,6 +84,28 @@ describe("TicketDetail tracker controls", () => {
     });
   });
 
+  it("lets sales edit the customer ID without sending report completion", async () => {
+    api.getTicket.mockResolvedValue({
+      ...ticket("report", "報告書"),
+      report_delivered: false,
+    });
+    renderTicketDetail({
+      id: 2,
+      username: "sales",
+      name: "営業",
+      roles: ["sales"],
+    });
+
+    fireEvent.change(await screen.findByLabelText("顧客ID"), {
+      target: { value: "C-200" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "対応情報を更新" }));
+
+    expect(api.updateTicketCustomFields).toHaveBeenCalledWith(1, {
+      customer_id: "C-200",
+    });
+  });
+
   it("shows only the report completion control for report tickets", async () => {
     api.getTicket.mockResolvedValue(ticket("report", "報告書"));
     renderTicketDetail();
