@@ -55,6 +55,7 @@ spec:
                 name: backend
                 port: {name: http}
 {{- end }}
+{{- if .Values.redmineIngress.enabled }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -82,3 +83,4 @@ spec:
               service:
                 name: redmine
                 port: {name: http}
+{{- end }}

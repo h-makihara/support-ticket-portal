@@ -45,6 +45,12 @@ spec:
             - name: SECRET_KEY_BASE
               valueFrom:
                 secretKeyRef: {name: support-ticket-portal-secrets, key: REDMINE_SECRET_KEY_BASE}
+            {{- if .Values.k3sIntMode }}
+            - {name: K3S_INT_ADMIN_GUARD, value: "true"}
+            - name: INITIAL_REDMINE_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: support-ticket-portal-secrets, key: INITIAL_REDMINE_ADMIN_PASSWORD}
+            {{- end }}
             - name: REDMINE_API_KEY
               valueFrom:
                 secretKeyRef: {name: support-ticket-portal-secrets, key: REDMINE_API_KEY}

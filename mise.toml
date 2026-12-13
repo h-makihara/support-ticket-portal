@@ -15,3 +15,7 @@ run = ["uv sync --locked --group test", "npm --prefix frontend ci"]
 [tasks.test]
 description = "Run backend and frontend tests and build the frontend"
 run = ["uv run --locked --group test pytest --tb=short", "npm --prefix frontend test", "npm --prefix frontend run build"]
+
+[tasks."portal:deploy:int"]
+description = "Build and deploy int on a local single-node Linux k3s server"
+run = "python scripts/k3s_int_deploy.py"

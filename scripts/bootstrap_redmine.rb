@@ -35,7 +35,19 @@ end
 Setting.rest_api_enabled = "1"
 
 admin = User.find_by!(login: "admin")
-admin.update!(must_change_passwd: false)
+if ENV["K3S_INT_ADMIN_GUARD"] == "true"
+  if admin.check_password?("admin")
+    initial_password = ENV.fetch("INITIAL_REDMINE_ADMIN_PASSWORD", "")
+    abort "A generated initial Redmine admin password is required" unless initial_password.match?(/\AAa1![a-f0-9]{40}\z/)
+    admin.password = initial_password
+    admin.password_confirmation = initial_password
+    admin.must_change_passwd = false
+    admin.save!
+    abort "The built-in admin password did not change" if admin.reload.check_password?("admin")
+  end
+else
+  admin.update!(must_change_passwd: false)
+end
 
 # Reuse Redmine's default status rows where possible so existing issues keep
 # their status IDs when this bootstrap is applied to an existing environment.

@@ -392,3 +392,39 @@ make helm-validate
 4. StorageClass、PVC 容量、バックアップ/リストア方針
 5. 本番の replica/resource requests/limits、Alloyの外部OTLP転送先と認証・TLS要件
 6. `.env` の代わりに External Secrets、SOPS、Vault 等を使うか
+
+## 単一ノード k3s のローカル int を1コマンドで起動
+
+Linux の k3s サーバー上で実行します。k3s の標準のローカル
+kubeconfig（`/etc/rancher/k3s/k3s.yaml`）、既存の標準 Traefik
+（`kube-system/traefik`、プライベート IPv4・HTTP 80）、既定 StorageClass、
+Docker、Helm/Helmfile、git、curl、mise が必要です。必要な場合だけ sudo 認証を
+行います。特定ディストリビューションは要求しません。複数ノード、
+リモートクラスタ、非標準 Traefik、dev/stg/prd はこのタスクの対象外です。
+
+```sh
+mise run portal:deploy:int -- --host portal-int.home.arpa --plan
+mise run portal:deploy:int -- --host portal-int.home.arpa
+```
+
+チェックアウトしたコミットから API/UI をビルドし、既にある同じコミットの
+イメージは再利用します。クラスタの containerd に登録し、`int` だけを
+Helmfile で適用します。新規の場合は `deploy/env/int.env` を 0600 で作成します。
+既存環境の設定が別の作業場所にあるときは、必ず元のファイルを
+`--env-file /path/to/int.env` で指定してください。既存 Secret と照合し、違えば
+止まります。PostgreSQL の PVC、パスワード、Redmine の既に変更された管理者
+パスワードを再作成・上書きしません。初回の管理者パスワードは
+`INITIAL_REDMINE_ADMIN_PASSWORD` に保持します。保存ファイルは Git に入れないで
+ください。外部に保存する場合は Git 管理外・所有者限定の場所を使用してください。
+
+初期化とロールアウトが成功してから、ポータルだけを HTTP で Traefik に追加し
+疎通確認します。同名の手動 Ingress は設定が完全に一致する場合だけそのまま
+利用します。Redmine 管理画面と Backend は直接公開しません。int の両 slot
+を更新する開発用操作で、無停止の本番 Blue-Green 切替ではありません。
+
+クライアント側の LAN DNS または hosts に同じホスト名を登録してください。
+このタスクはクライアント・ルーター・ファイアウォールを変更しません。
+HTTP なので信頼できる隔離 LAN と使い捨ての int アカウントだけに使い、
+インターネットには転送しないでください。パスワードをログやチャットに
+貼らないでください。失敗時は PVC を削除せず、対象 Namespace の Helm 状態と
+`redmine-bootstrap` Job を先に確認してください。

@@ -1,4 +1,5 @@
 environment: int
+k3sIntMode: false
 
 # URL = <namespace>-<environment>-<feature>.<domain>
 url:
@@ -78,6 +79,7 @@ ingress:
     secretName: ""
 
 redmineIngress:
+  enabled: true
   className: traefik
   annotations: {}
   # Empty uses the generated <namespace>-<environment>-redmine.<domain> host.
@@ -118,6 +120,7 @@ observability:
   debugLogFlagAttribute: "ticket.portal.debug_enabled"
 
 secrets:
+  initialRedmineAdminPassword: ""
   redmineApiKey: ""
   redmineSecretKeyBase: ""
   postgresPassword: ""
