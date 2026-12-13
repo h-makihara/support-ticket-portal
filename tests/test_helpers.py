@@ -1,12 +1,18 @@
 """Unit tests for backend helper functions."""
 
-from backend.app import (
+from backend.application.presenters.ticket import ticket_to_output
+from backend.infrastructure.redmine.fields import CUSTOM_FIELD_DEFINITIONS
+from backend.infrastructure.redmine.mappers import issue_to_ticket
+from backend.infrastructure.redmine.audit import (
     _journals_to_notes,
     _journals_to_audit,
-    _issue_to_dict,
     _field_display_name,
     _latest_support_responder,
 )
+
+
+def _issue_to_dict(issue):
+    return ticket_to_output(issue_to_ticket(issue, CUSTOM_FIELD_DEFINITIONS), include_support_only=True)
 
 
 class TestIssueToDict:

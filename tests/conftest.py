@@ -19,7 +19,7 @@ os.environ.setdefault("REDMINE_API_KEY", "test_api_key_12345")
 os.environ.setdefault("REDMINE_PROJECT_ID", "99")
 
 # Import after env vars are set.
-from backend.app import app, get_session_store, _status_by_id, _status_by_key, _status_by_name
+from backend.app import app, get_session_store
 from backend.auth import SessionData
 
 
@@ -330,11 +330,6 @@ def mock_redmine_api():
 @pytest.fixture
 def client(mock_redmine_api) -> TestClient:
     """FastAPI test client with mocked Redmine API."""
-    # Reset status caches before each test.
-    _status_by_id.clear()
-    _status_by_key.clear()
-    _status_by_name.clear()
-
     store = FakeSessionStore()
     app.dependency_overrides[get_session_store] = lambda: store
     with TestClient(app, cookies={"session_id": "test-session"}) as c:

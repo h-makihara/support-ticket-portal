@@ -45,3 +45,4 @@ class Ticket:
     created_on: str
     updated_on: str
     custom_fields: TicketCustomFields
+    author_id: int | None = None
