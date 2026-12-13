@@ -52,7 +52,7 @@ class RedmineAuthenticator:
 class RedmineMembers:
     connection: Redmine
 
-    async def _pages(self) -> AsyncIterator[list[tuple[int, str, set[str]]]]:
+    async def _pages(self, *, partial_names: bool = False) -> AsyncIterator[list[tuple[int, str, set[str]]]]:
         offset = 0
         try:
             async with self.connection.client(self.connection.service_key) as client:
@@ -62,6 +62,8 @@ class RedmineMembers:
                         params={"limit": 100, "offset": offset},
                     )
                     if response.status_code != 200:
+                        if partial_names:
+                            return
                         raise IntegrationError()
                     body = response.json()
                     entries = body["memberships"]
@@ -98,4 +100,4 @@ class RedmineMembers:
         }
 
     async def names(self) -> dict[int, str]:
-        return {uid: name async for page in self._pages() for uid, name, _ in page}
+        return {uid: name async for page in self._pages(partial_names=True) for uid, name, _ in page}
