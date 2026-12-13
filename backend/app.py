@@ -1161,7 +1161,7 @@ async def get_ticket(
             is_support = ROLE_SUPPORT in roles
             data = _issue_to_dict(i, include_support_only=is_support)
             try:
-                user_names = await members.names()
+                user_names = dict(await members.names())
             except IntegrationError:
                 user_names = {}
             user_names[session.redmine_user_id] = session.name
