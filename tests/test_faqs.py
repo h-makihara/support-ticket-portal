@@ -125,3 +125,32 @@ def test_admin_can_create_faq_without_project_role(client: TestClient):
     response = client.post("/faqs", json={"question": QUESTION, "answer": ANSWER})
 
     assert response.status_code == 201
+
+
+def test_search_with_alternate_repository(client):
+    from backend.application.schemas import FaqOutput
+    from backend.presentation.api.faq import get_faq_repository
+
+    class LocalFaqs:
+        async def all(self):
+            return [
+                FaqOutput(id=str(i), question=question, answer="A", version=1,
+                          author="Test", created_on="", updated_on=str(i))
+                for i, question in enumerate(["Test", "second TEST", "unrelated"])
+            ]
+
+    app.dependency_overrides[get_faq_repository] = LocalFaqs
+    response = client.get("/faqs", params={"q": " test ", "limit": 1})
+    assert response.status_code == 200
+    assert [faq["id"] for faq in response.json()["faqs"]] == ["1"]
+    assert response.json()["pagination"] == {
+        "limit": 1, "offset": 0, "total_count": 2, "has_more": True
+    }
+
+
+def test_stale_update_preserves_original_page(client):
+    pages = {"FAQ_test": wiki_page("FAQ_test", version=2)}
+    register_faq_routes(pages)
+    response = client.put("/faqs/test", json={"question": "New", "answer": "A", "version": 1})
+    assert response.status_code == 409
+    assert pages["FAQ_test"] == wiki_page("FAQ_test", version=2)
