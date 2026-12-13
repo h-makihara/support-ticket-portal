@@ -9,22 +9,24 @@ import { Login } from './pages/Login'
 import { FaqList } from './pages/FaqList'
 import { FaqDetail } from './pages/FaqDetail'
 import { FaqForm } from './pages/FaqForm'
-import { AuthUser, getSession, logout } from './api/client'
+import { useApi } from './api/context'
+import type { AuthUser } from './api/contracts'
 import { RequireCapability } from './components/RequireCapability'
 
 function App() {
+  const api = useApi()
   const [user, setUser] = useState<AuthUser | null>(null)
   const [checking, setChecking] = useState(true)
 
   useEffect(() => {
-    getSession().then(session => setUser(session.user)).catch(() => setUser(null)).finally(() => setChecking(false))
+    api.getSession().then(session => setUser(session.user)).catch(() => setUser(null)).finally(() => setChecking(false))
     const expired = () => setUser(null)
     window.addEventListener('auth:unauthorized', expired)
     return () => window.removeEventListener('auth:unauthorized', expired)
-  }, [])
+  }, [api])
 
   async function handleLogout() {
-    try { await logout() } finally { setUser(null) }
+    try { await api.logout() } finally { setUser(null) }
   }
 
   if (checking) return <div className="loading auth-loading">ログイン状態を確認しています…</div>

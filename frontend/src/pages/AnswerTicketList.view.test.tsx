@@ -4,15 +4,15 @@ import "@testing-library/jest-dom/vitest";
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Ticket } from "../api/client";
-
-const { getTicketsMock } = vi.hoisted(() => ({ getTicketsMock: vi.fn() }));
-vi.mock("../api/client", () => ({
-  claimTicket: vi.fn(),
-  getTickets: getTicketsMock,
-}));
-
+import { defaultApi } from "../api/client";
+import { ApiProvider } from "../api/context";
+import type { Ticket } from "../api/contracts";
 import { AnswerTicketList } from "./AnswerTicketList";
+
+const api = {
+  ...defaultApi,
+  getTickets: vi.fn(),
+};
 
 function ticket(
   id: number,
@@ -34,8 +34,8 @@ function ticket(
 }
 
 beforeEach(() => {
-  getTicketsMock.mockReset();
-  getTicketsMock.mockResolvedValue({
+  api.getTickets.mockReset();
+  api.getTickets.mockResolvedValue({
     tickets: [
       ticket(1, "report", "報告書"),
       ticket(2, "inquiry", "問い合わせ"),
@@ -48,9 +48,11 @@ beforeEach(() => {
 describe("回答者向け一覧の依頼内容別表示", () => {
   it("依頼内容ごとのセクションに元の順序でチケットを表示する", async () => {
     render(
-      <MemoryRouter>
-        <AnswerTicketList />
-      </MemoryRouter>,
+      <ApiProvider value={api}>
+        <MemoryRouter>
+          <AnswerTicketList />
+        </MemoryRouter>
+      </ApiProvider>,
     );
 
     const reportGroup = await screen.findByRole("region", { name: "報告書" });

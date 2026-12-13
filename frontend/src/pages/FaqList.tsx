@@ -1,11 +1,13 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Faq, getFaqs, AuthUser } from '../api/client'
+import { useApi } from '../api/context'
+import type { Faq, AuthUser } from '../api/contracts'
 import { hasCapability } from '../authz'
 
 const PAGE_SIZE = 20
 
 export function FaqList({ user }: { user: AuthUser }) {
+  const api = useApi()
   const [faqs, setFaqs] = useState<Faq[]>([])
   const [query, setQuery] = useState('')
   const [activeQuery, setActiveQuery] = useState('')
@@ -18,7 +20,7 @@ export function FaqList({ user }: { user: AuthUser }) {
   useEffect(() => {
     setLoading(true)
     setError(null)
-    getFaqs(activeQuery, PAGE_SIZE, offset)
+    api.getFaqs(activeQuery, PAGE_SIZE, offset)
       .then(result => {
         setFaqs(result.faqs)
         setTotalCount(result.pagination.total_count)
@@ -26,7 +28,7 @@ export function FaqList({ user }: { user: AuthUser }) {
       })
       .catch(e => setError(e instanceof Error ? e.message : 'FAQの取得に失敗しました'))
       .finally(() => setLoading(false))
-  }, [activeQuery, offset])
+  }, [api, activeQuery, offset])
 
   function search(event: FormEvent) {
     event.preventDefault()

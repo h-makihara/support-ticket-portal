@@ -1,8 +1,9 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { createFaq, getFaq, updateFaq } from '../api/client'
+import { useApi } from '../api/context'
 
 export function FaqForm() {
+  const api = useApi()
   const { id } = useParams()
   const editing = Boolean(id)
   const navigate = useNavigate()
@@ -15,7 +16,7 @@ export function FaqForm() {
 
   useEffect(() => {
     if (!id) return
-    getFaq(id)
+    api.getFaq(id)
       .then(faq => {
         setQuestion(faq.question)
         setAnswer(faq.answer)
@@ -23,7 +24,7 @@ export function FaqForm() {
       })
       .catch(e => setError(e instanceof Error ? e.message : 'FAQの取得に失敗しました'))
       .finally(() => setLoading(false))
-  }, [id])
+  }, [api, id])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -32,8 +33,8 @@ export function FaqForm() {
     setError(null)
     try {
       const faq = editing && id && version !== null
-        ? await updateFaq(id, { question, answer, version })
-        : await createFaq({ question, answer })
+        ? await api.updateFaq(id, { question, answer, version })
+        : await api.createFaq({ question, answer })
       navigate(`/faqs/${faq.id}`)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'FAQの保存に失敗しました')

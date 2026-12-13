@@ -1,11 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import {
-  claimTicket,
-  getTickets,
-  Ticket,
-  TicketListResponse,
-} from "../api/client";
+import { useApi } from "../api/context";
+import type { Ticket, TicketListResponse } from "../api/contracts";
 import { priorityBadgeClass, priorityLabel } from "../priority";
 import { groupTicketsByTracker } from "../ticketGrouping";
 
@@ -108,6 +104,7 @@ function AnswerTicketTable({
 }
 
 export function AnswerTicketList() {
+  const api = useApi();
   const navigate = useNavigate();
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loading, setLoading] = useState(true);
@@ -122,7 +119,7 @@ export function AnswerTicketList() {
     setLoading(true);
     setError(null);
     try {
-      const resp: TicketListResponse = await getTickets({
+      const resp: TicketListResponse = await api.getTickets({
         responderView: true,
         limit: PAGE_SIZE,
         offset,
@@ -144,7 +141,7 @@ export function AnswerTicketList() {
 
   useEffect(() => {
     loadTickets();
-  }, [offset]);
+  }, [api, offset]);
 
   const goToPage = (page: number) => {
     setOffset(page * PAGE_SIZE);
@@ -155,7 +152,7 @@ export function AnswerTicketList() {
     setClaiming(true);
     setError(null);
     try {
-      await claimTicket(ticketToClaim.id);
+      await api.claimTicket(ticketToClaim.id);
       navigate(`/tickets/${ticketToClaim.id}`);
     } catch (e: unknown) {
       const msg =

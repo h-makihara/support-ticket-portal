@@ -1,7 +1,9 @@
 import { FormEvent, useState } from 'react'
-import { login, AuthUser } from '../api/client'
+import { useApi } from '../api/context'
+import type { AuthUser } from '../api/contracts'
 
 export function Login({ onLogin }: { onLogin: (user: AuthUser) => void }) {
+  const api = useApi()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -12,7 +14,7 @@ export function Login({ onLogin }: { onLogin: (user: AuthUser) => void }) {
     setError('')
     setSubmitting(true)
     try {
-      const session = await login(username, password)
+      const session = await api.login(username, password)
       onLogin(session.user)
     } catch {
       setError('ユーザー名またはパスワードが正しくありません。')

@@ -1,52 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { AuthUser, getTickets, Ticket } from "../api/client";
+import { useApi } from "../api/context";
+import type { AuthUser, Ticket } from "../api/contracts";
 import { priorityBadgeClass, priorityLabel } from "../priority";
 import { groupTicketsByTracker } from "../ticketGrouping";
-
-const STATUS_OPTIONS = [
-  { value: "", label: "すべて", names: [] },
-  { value: "open", label: "対応待ち", names: ["対応待ち", "新規", "New"] },
-  { value: "in_progress", label: "対応中", names: ["対応中", "In Progress"] },
-  {
-    value: "answered",
-    label: "対応済",
-    names: ["対応済", "回答済", "Resolved"],
-  },
-  {
-    value: "pending_close",
-    label: "クローズ待ち",
-    names: ["クローズ待ち", "Rejected"],
-  },
-  { value: "closed", label: "クローズ", names: ["クローズ", "Closed"] },
-];
+import { fetchAllTickets, filterTicketsByStatus, STATUS_OPTIONS } from "../ticketList";
 
 const PAGE_SIZE = 20;
-const FETCH_PAGE_SIZE = 1000;
-
-export async function fetchAllTickets(): Promise<Ticket[]> {
-  const allTickets: Ticket[] = [];
-  let offset = 0;
-  let hasMore = true;
-
-  while (hasMore) {
-    const response = await getTickets({ limit: FETCH_PAGE_SIZE, offset });
-    allTickets.push(...response.tickets);
-    hasMore = response.pagination.has_more;
-    offset += response.tickets.length;
-    if (response.tickets.length === 0) break;
-  }
-  return allTickets;
-}
-
-export function filterTicketsByStatus(
-  tickets: Ticket[],
-  status: string,
-): Ticket[] {
-  const option = STATUS_OPTIONS.find((candidate) => candidate.value === status);
-  if (!option || option.names.length === 0) return tickets;
-  return tickets.filter((ticket) => option.names.includes(ticket.status));
-}
 
 function TicketTable({ tickets }: { tickets: Ticket[] }) {
   return (
@@ -94,6 +54,7 @@ function TicketTable({ tickets }: { tickets: Ticket[] }) {
 }
 
 export function TicketList({ user }: { user: AuthUser }) {
+  const api = useApi();
   const [allTickets, setAllTickets] = useState<Ticket[]>([]);
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(true);
@@ -105,7 +66,7 @@ export function TicketList({ user }: { user: AuthUser }) {
     refresh ? setRefreshing(true) : setLoading(true);
     setError(null);
     try {
-      setAllTickets(await fetchAllTickets());
+      setAllTickets(await fetchAllTickets(api));
       setOffset(0);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "チケットの取得に失敗しました");
@@ -117,7 +78,7 @@ export function TicketList({ user }: { user: AuthUser }) {
 
   useEffect(() => {
     loadTickets();
-  }, []);
+  }, [api]);
 
   useEffect(() => {
     setOffset(0);

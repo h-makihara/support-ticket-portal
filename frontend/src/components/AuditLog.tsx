@@ -1,4 +1,4 @@
-import { AuditEntry } from '../api/client'
+import type { AuditEntry } from '../api/contracts'
 
 interface Props {
   entries: AuditEntry[]

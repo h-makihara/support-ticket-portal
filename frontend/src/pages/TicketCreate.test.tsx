@@ -11,23 +11,21 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { defaultApi } from "../api/client";
+import { ApiProvider } from "../api/context";
 import { TicketCreate } from "./TicketCreate";
 
-const { createTicketMock, getTicketPriorityOptionsMock } = vi.hoisted(() => ({
-  createTicketMock: vi.fn(),
-  getTicketPriorityOptionsMock: vi.fn(),
-}));
-
-vi.mock("../api/client", () => ({
-  createTicket: createTicketMock,
-  getTicketPriorityOptions: getTicketPriorityOptionsMock,
-}));
+const api = {
+  ...defaultApi,
+  createTicket: vi.fn(),
+  getTicketPriorityOptions: vi.fn(),
+};
 
 afterEach(cleanup);
 
 beforeEach(() => {
-  createTicketMock.mockReset().mockResolvedValue({ id: 1 });
-  getTicketPriorityOptionsMock
+  api.createTicket.mockReset().mockResolvedValue({ id: 1 });
+  api.getTicketPriorityOptions
     .mockReset()
     .mockResolvedValue([{ id: 1, label: "通常", is_default: true }]);
 });
@@ -35,11 +33,13 @@ beforeEach(() => {
 describe("TicketCreate", () => {
   it("submits the selected tracker", async () => {
     render(
-      <MemoryRouter>
-        <TicketCreate
-          user={{ id: 1, username: "sales", name: "営業", roles: ["sales"] }}
-        />
-      </MemoryRouter>,
+      <ApiProvider value={api}>
+        <MemoryRouter>
+          <TicketCreate
+            user={{ id: 1, username: "sales", name: "営業", roles: ["sales"] }}
+          />
+        </MemoryRouter>
+      </ApiProvider>,
     );
 
     await screen.findByRole("option", { name: "通常" });
@@ -59,7 +59,7 @@ describe("TicketCreate", () => {
     fireEvent.click(screen.getByRole("button", { name: "作成する" }));
 
     await waitFor(() =>
-      expect(createTicketMock).toHaveBeenCalledWith(
+      expect(api.createTicket).toHaveBeenCalledWith(
         expect.objectContaining({
           tracker: "report",
           subject: "月次報告書",
@@ -71,11 +71,13 @@ describe("TicketCreate", () => {
 
   it("requires and submits a visit mode for customer visits", async () => {
     render(
-      <MemoryRouter>
-        <TicketCreate
-          user={{ id: 1, username: "sales", name: "営業", roles: ["sales"] }}
-        />
-      </MemoryRouter>,
+      <ApiProvider value={api}>
+        <MemoryRouter>
+          <TicketCreate
+            user={{ id: 1, username: "sales", name: "営業", roles: ["sales"] }}
+          />
+        </MemoryRouter>
+      </ApiProvider>,
     );
 
     await screen.findByRole("option", { name: "通常" });
@@ -100,7 +102,7 @@ describe("TicketCreate", () => {
     fireEvent.click(screen.getByRole("button", { name: "作成する" }));
 
     await waitFor(() =>
-      expect(createTicketMock).toHaveBeenCalledWith(
+      expect(api.createTicket).toHaveBeenCalledWith(
         expect.objectContaining({
           tracker: "customer_visit",
           visit_mode: "オフライン",
@@ -111,11 +113,13 @@ describe("TicketCreate", () => {
 
   it("submits optional customer visit schedule preferences", async () => {
     render(
-      <MemoryRouter>
-        <TicketCreate
-          user={{ id: 1, username: "sales", name: "営業", roles: ["sales"] }}
-        />
-      </MemoryRouter>,
+      <ApiProvider value={api}>
+        <MemoryRouter>
+          <TicketCreate
+            user={{ id: 1, username: "sales", name: "営業", roles: ["sales"] }}
+          />
+        </MemoryRouter>
+      </ApiProvider>,
     );
 
     await screen.findByRole("option", { name: "通常" });
@@ -148,7 +152,7 @@ describe("TicketCreate", () => {
     fireEvent.click(screen.getByRole("button", { name: "作成する" }));
 
     await waitFor(() =>
-      expect(createTicketMock).toHaveBeenCalledWith(
+      expect(api.createTicket).toHaveBeenCalledWith(
         expect.objectContaining({
           preferred_start_at_1: "2026-09-01 10:00",
           preferred_start_at_2: "2026-09-02 14:30",

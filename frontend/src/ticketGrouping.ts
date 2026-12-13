@@ -1,4 +1,4 @@
-import type { Ticket } from "./api/client";
+import type { Ticket } from "./api/contracts";
 
 export function groupTicketsByTracker(tickets: Ticket[]) {
   const groups = new Map<

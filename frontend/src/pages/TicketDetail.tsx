@@ -1,14 +1,7 @@
 import { useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
-import {
-  getTicket,
-  addComment,
-  answerTicket,
-  updateStatus,
-  updatePriority,
-  updateTicketCustomFields,
-  getTicketStatusOptions,
-  getTicketPriorityOptions,
+import { useApi } from "../api/context";
+import type {
   AuthUser,
   Ticket,
   TicketStatusOption,
@@ -16,16 +9,18 @@ import {
   AuditEntry,
   TicketCustomFields,
   VisitMode,
-} from "../api/client";
+} from "../api/contracts";
 import {
   normalizePriorityName,
   priorityBadgeClass,
   priorityLabel,
 } from "../priority";
 import { AuditLog } from "../components/AuditLog";
+import { editableTicketFields } from "../ticketFields";
 import { hasCapability } from "../authz";
 
 export function TicketDetail({ user }: { user: AuthUser }) {
+  const api = useApi();
   const { id } = useParams<{ id: string }>();
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const [auditLog, setAuditLog] = useState<AuditEntry[]>([]);
@@ -49,26 +44,12 @@ export function TicketDetail({ user }: { user: AuthUser }) {
     setError(null);
     try {
       const [t, opts, priorities] = await Promise.all([
-        getTicket(parseInt(id)),
-        getTicketStatusOptions(),
-        getTicketPriorityOptions(),
+        api.getTicket(parseInt(id)),
+        api.getTicketStatusOptions(),
+        api.getTicketPriorityOptions(),
       ]);
       setTicket(t);
-      setCustomFields({
-        customer_id: t.customer_id,
-        ...(t.tracker === "report"
-          ? { report_delivered: t.report_delivered }
-          : {}),
-        ...(t.tracker === "customer_visit" && user.roles.includes("support")
-          ? {
-              schedule_assigned: t.schedule_assigned,
-              visit_mode: t.visit_mode,
-              preferred_start_at_1: t.preferred_start_at_1,
-              preferred_start_at_2: t.preferred_start_at_2,
-              meeting_duration_minutes: t.meeting_duration_minutes,
-            }
-          : {}),
-      });
+      setCustomFields(editableTicketFields(t, user));
       setAuditLog(t.audit_log ?? []);
       const options = opts.length > 0 ? opts : [{ id: 0, label: t.status }];
       setStatusOptions(options);
@@ -87,13 +68,13 @@ export function TicketDetail({ user }: { user: AuthUser }) {
 
   useEffect(() => {
     loadTicketData();
-  }, [id]);
+  }, [api, id]);
 
   const handleComment = async () => {
     if (!id || !comment.trim()) return;
     setSubmitting(true);
     try {
-      await addComment(parseInt(id), comment);
+      await api.addComment(parseInt(id), comment);
       setComment("");
       setError(null); // Clear any previous error on success.
       await loadTicketData();
@@ -110,7 +91,7 @@ export function TicketDetail({ user }: { user: AuthUser }) {
     if (!id || !comment.trim()) return;
     setSubmitting(true);
     try {
-      await answerTicket(parseInt(id), comment);
+      await api.answerTicket(parseInt(id), comment);
       setComment("");
       setError(null);
       await loadTicketData();
@@ -125,7 +106,7 @@ export function TicketDetail({ user }: { user: AuthUser }) {
   const handleStatus = async (statusId: number) => {
     if (!id) return;
     try {
-      await updateStatus(parseInt(id), statusId);
+      await api.updateStatus(parseInt(id), statusId);
       setError(null); // Clear any previous error on success.
       await loadTicketData();
     } catch (e: unknown) {
@@ -139,7 +120,7 @@ export function TicketDetail({ user }: { user: AuthUser }) {
     if (!id) return;
     setSubmitting(true);
     try {
-      await updatePriority(parseInt(id), priorityId);
+      await api.updatePriority(parseInt(id), priorityId);
       setError(null);
       await loadTicketData();
     } catch (e: unknown) {
@@ -153,7 +134,7 @@ export function TicketDetail({ user }: { user: AuthUser }) {
     if (!id || !customFields) return;
     setSubmitting(true);
     try {
-      await updateTicketCustomFields(parseInt(id), customFields);
+      await api.updateTicketCustomFields(parseInt(id), customFields);
       setError(null);
       await loadTicketData();
     } catch (e: unknown) {

@@ -1,11 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Ticket } from '../api/client'
-
-const { getTicketsMock } = vi.hoisted(() => ({ getTicketsMock: vi.fn() }))
-vi.mock('../api/client', () => ({ getTickets: getTicketsMock }))
-
+import type { Ticket } from '../api/contracts'
 import { groupTicketsByTracker } from '../ticketGrouping'
-import { fetchAllTickets, filterTicketsByStatus } from './TicketList'
+import { fetchAllTickets, filterTicketsByStatus } from '../ticketList'
 
 const ticket = (
   id: number,
@@ -25,6 +21,8 @@ const ticket = (
   customer_id: '',
 })
 
+const getTicketsMock = vi.fn()
+
 beforeEach(() => getTicketsMock.mockReset())
 
 describe('ticket list cache', () => {
@@ -33,7 +31,7 @@ describe('ticket list cache', () => {
       .mockResolvedValueOnce({ tickets: [ticket(1, '対応待ち')], pagination: { has_more: true } })
       .mockResolvedValueOnce({ tickets: [ticket(2, '対応中')], pagination: { has_more: false } })
 
-    expect(await fetchAllTickets()).toEqual([ticket(1, '対応待ち'), ticket(2, '対応中')])
+    expect(await fetchAllTickets({ getTickets: getTicketsMock })).toEqual([ticket(1, '対応待ち'), ticket(2, '対応中')])
     expect(getTicketsMock).toHaveBeenCalledTimes(2)
     expect(getTicketsMock).toHaveBeenNthCalledWith(1, { limit: 1000, offset: 0 })
     expect(getTicketsMock).toHaveBeenNthCalledWith(2, { limit: 1000, offset: 1 })
@@ -60,7 +58,7 @@ describe('ticket list cache', () => {
       pagination: { has_more: true },
     })
 
-    expect(await fetchAllTickets()).toEqual([])
+    expect(await fetchAllTickets({ getTickets: getTicketsMock })).toEqual([])
     expect(getTicketsMock).toHaveBeenCalledTimes(1)
   })
 
