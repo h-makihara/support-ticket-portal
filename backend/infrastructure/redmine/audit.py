@@ -5,6 +5,11 @@ from typing import Any, Dict, List, Optional
 from backend.infrastructure.redmine.mappers import redmine_bool
 
 
+def _display_name(user: Any) -> str:
+    name = user.get("name") if isinstance(user, dict) else user
+    return name if isinstance(name, str) else ""
+
+
 def _latest_support_responder(
     issue: Dict[str, Any], support_user_ids: set[int]
 ) -> Optional[Dict[str, Any]]:
@@ -24,7 +29,7 @@ def _latest_support_responder(
     if not support_journals:
         return None
     _, user_id, user = max(support_journals, key=lambda entry: entry[0])
-    return {"id": user_id, "name": user.get("name", "")}
+    return {"id": user_id, "name": _display_name(user)}
 
 
 def _journals_to_notes(journals: List[Dict[str, Any]]) -> List[Dict[str, str]]:
@@ -34,12 +39,7 @@ def _journals_to_notes(journals: List[Dict[str, Any]]) -> List[Dict[str, str]]:
         body = j.get("notes", "")
         if not body:
             continue  # skip journal entries without text (only status/field changes)
-        author_obj = j.get("user")
-        author_name = ""
-        if isinstance(author_obj, dict):
-            author_name = author_obj.get("name", "")
-        elif isinstance(author_obj, str):
-            author_name = author_obj
+        author_name = _display_name(j.get("user"))
         notes.append({
             "body": body,
             "author": author_name,
@@ -142,12 +142,7 @@ def _journals_to_audit(
                 and definition.get("hidden")
             )
         ]
-        author_obj = j.get("user")
-        author_name = ""
-        if isinstance(author_obj, dict):
-            author_name = author_obj.get("name", "")
-        elif isinstance(author_obj, str):
-            author_name = author_obj
+        author_name = _display_name(j.get("user"))
 
         entry: Dict[str, Any] = {
             "author": author_name,

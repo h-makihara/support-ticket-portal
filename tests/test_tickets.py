@@ -1034,3 +1034,33 @@ def test_malformed_member_ids_do_not_break_other_tickets_or_enter_queue(client):
     assert client.get("/tickets?limit=1").status_code == 200
     queue = client.get("/tickets?view=responder")
     assert [item["id"] for item in queue.json()["tickets"]] == [100]
+
+
+def test_queue_keeps_other_rows_when_one_responder_has_no_display_name(client):
+    def detail(request):
+        name = "Support" if request.url.path.endswith("/100.json") else None
+        return httpx.Response(200, json={
+            "issue": {"journals": [{"user": {"id": 7, "name": name}}]}
+        })
+
+    respx.get(url__regex=r"http://test-redmine:3000/issues/\d+\.json").mock(side_effect=detail)
+    response = client.get("/tickets?view=responder&limit=2")
+    assert response.status_code == 200
+    tickets = response.json()["tickets"]
+    assert [item["latest_support_responder"] for item in tickets] == [
+        {"id": 7, "name": "Support"}, {"id": 7, "name": ""},
+    ]
+
+
+def test_invalid_status_shape_on_hidden_ticket_leaves_sales_page_available(client):
+    from tests.conftest import MOCK_TICKET_LIST
+
+    store = app.dependency_overrides[get_session_store]()
+    store.sessions["test-session"] = replace(store.sessions["test-session"], redmine_user_id=8)
+    first, other = MOCK_TICKET_LIST["issues"]
+    respx.get("http://test-redmine:3000/issues.json").mock(
+        return_value=httpx.Response(200, json={"issues": [first, {**other, "status": "New"}]})
+    )
+    result = client.get("/tickets?limit=1")
+    assert [ticket["id"] for ticket in result.json()["tickets"]] == [100]
+    assert result.json()["pagination"]["total_count"] == 1
